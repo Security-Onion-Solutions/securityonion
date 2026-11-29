@@ -86,34 +86,6 @@ registry_host() {
   printf '%s' "$HOSTNAME"
 }
 
-local_registry_image_present() {
-  local image_name=$1
-  local image_tag=$2
-  local host
-  host=$(registry_host)
-  docker images --format '{{.Repository}}:{{.Tag}}' | grep -qx "${host}:5000/${IMAGEREPO}/${image_name}:${image_tag}"
-}
-
-registry_has_image() {
-  local image_name=$1
-  local image_tag=$2
-  local host
-  host=$(registry_host)
-
-  curl -sk --fail --max-time 10 \
-    -H "Accept: application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.index.v1+json" \
-    -o /dev/null \
-    "https://${host}:5000/v2/${IMAGEREPO}/${image_name}/manifests/${image_tag}"
-}
-
-pull_from_embedded_registry() {
-  local image_name=$1
-  local image_tag=$2
-  local host
-  host=$(registry_host)
-  docker pull "${host}:5000/${IMAGEREPO}/${image_name}:${image_tag}"
-}
-
 manifest_blob_digests() {
   jq -r '(.config.digest // empty), (.layers[]? | .digest)' "$1"
 }
