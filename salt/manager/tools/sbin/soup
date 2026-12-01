@@ -1108,9 +1108,6 @@ post_to_3.3.0() {
 
 ### 3.4.0 Scripts ###
 up_to_3.4.0() {
-  # download 9.4.8 elastic agent packages
-  determine_elastic_agent_upgrade
-  
   set_soauth_range
 
   echo "Removing so-kratos, so-hydra and so-soc so they are recreated on the soauth network."
@@ -1188,10 +1185,6 @@ valid_soauth_range() {
 }
 
 post_to_3.4.0() {
-  # Generate 9.4.8 elastic agent installers
-  echo "Regenerating Elastic Agent Installers"
-  /sbin/so-elastic-agent-gen-installers
-  
   for idx in "metrics-logstash.node-default" "metrics-logstash.stack_monitoring.node-default"; do
     rollover_index "$idx"
   done
@@ -1221,6 +1214,9 @@ add_detection_runtime_fields() {
 
 ### 3.5.0 Scripts ###
 up_to_3.5.0() {
+  # download 9.4.10 elastic agent packages
+  determine_elastic_agent_upgrade
+  
   remove_localrules_portgroup
 
   INSTALLEDVERSION=3.5.0
@@ -1239,6 +1235,10 @@ remove_localrules_portgroup() {
 }
 
 post_to_3.5.0() {
+  # Generate 9.4.10 elastic agent installers
+  echo "Regenerating Elastic Agent Installers"
+  /sbin/so-elastic-agent-gen-installers
+  
   telegraf_repair
 
   rollover_index "logs-detections.alerts-so"
@@ -1519,10 +1519,11 @@ verify_es_version_compatibility() {
       ["8.18.4"]="8.18.6 8.18.8 9.0.8"
 	    ["8.18.6"]="8.18.8 9.0.8"
 	    ["8.18.8"]="9.0.8"
-      ["9.0.8"]="9.3.3 9.3.7 9.4.5 9.4.8"
-      ["9.3.3"]="9.3.7 9.4.5 9.4.8"
-      ["9.3.7"]="9.4.5 9.4.8"
-      ["9.4.5"]="9.4.8"
+      ["9.0.8"]="9.3.3 9.3.7 9.4.5 9.4.8 9.4.10"
+      ["9.3.3"]="9.3.7 9.4.5 9.4.8 9.4.10"
+      ["9.3.7"]="9.4.5 9.4.8 9.4.10"
+      ["9.4.5"]="9.4.8 9.4.10"
+      ["9.4.8"]="9.4.10"
     )
 
     # Elasticsearch MUST upgrade through these versions
