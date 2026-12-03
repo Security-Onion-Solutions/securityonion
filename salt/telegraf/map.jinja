@@ -6,6 +6,13 @@
 {% from 'vars/globals.map.jinja' import GLOBALS %}
 {% import_yaml 'telegraf/defaults.yaml' as TELEGRAFDEFAULTS %}
 {% set TELEGRAFMERGED = salt['pillar.get']('telegraf', TELEGRAFDEFAULTS.telegraf, merge=True) %}
+{% set TG_OUTPUT = TELEGRAFMERGED.output | upper %}
+{% set TG_PG_ENTRY = salt['pillar.get']('telegraf:postgres_creds:' ~ GLOBALS.minion_id, {}) %}
+{% set PG_METRICS_READY = false %}
+{% if TG_OUTPUT != 'INFLUXDB' and TG_PG_ENTRY.get('user') and TG_PG_ENTRY.get('pass') %}
+{%   set PG_METRICS_READY = true %}
+{% endif %}
+{% set INFLUX_RETIRED = TG_OUTPUT == 'POSTGRES' and PG_METRICS_READY %}
 
 {% if GLOBALS.role in ['so-eval', 'so-standalone', 'so-sensor', 'so-heavynode'] %}
 {%   from 'zeek/config.map.jinja' import ZEEKMERGED %}
@@ -20,5 +27,12 @@
 {# When global pipeline is not REDIS remove redis.sh script. KAFKA metrics are collected via jolokia agent. Config in telegraf.conf #}
 {%   if GLOBALS.role in ['so-standalone', 'so-manager', 'so-managerhype', 'so-managersearch', 'so-receiver', 'so-heavynode'] %}
 {%     do TELEGRAFMERGED.scripts[GLOBALS.role.split('-')[1]].remove('redis.sh') %}
+{%   endif %}
+{% endif %}
+
+{% if INFLUX_RETIRED %}
+{%   set role_scripts = TELEGRAFMERGED.scripts.get(GLOBALS.role.split('-')[1], []) %}
+{%   if 'influxdbsize.sh' in role_scripts %}
+{%     do role_scripts.remove('influxdbsize.sh') %}
 {%   endif %}
 {% endif %}

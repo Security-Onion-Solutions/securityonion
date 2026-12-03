@@ -4,9 +4,12 @@
 # Elastic License 2.0.
 
 {% from 'influxdb/map.jinja' import INFLUXMERGED %}
+{% from 'telegraf/map.jinja' import INFLUX_RETIRED %}
 
 include:
-{% if INFLUXMERGED.enabled %}
+{% if INFLUX_RETIRED %}
+  - influxdb.retired
+{% elif INFLUXMERGED.enabled %}
   - influxdb.enabled
 {% else %}
   - influxdb.disabled

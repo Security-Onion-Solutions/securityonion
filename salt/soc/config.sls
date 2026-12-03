@@ -5,9 +5,14 @@
 
 {% from 'allowed_states.map.jinja' import allowed_states %}
 {% if sls.split('.')[0] in allowed_states %}
+{%   from 'soc/merged.map.jinja' import SOCMERGED %}
+{%   set use_pg_metrics = 'postgresmetrics' in SOCMERGED.config.server.modules %}
 
 include:
   - manager.sync_es_users
+{%   if use_pg_metrics %}
+  - postgres.telegraf_users
+{%   endif %}
 
 sigmarepodir:
   file.directory:
@@ -77,6 +82,10 @@ socconfig:
     - mode: 600
     - template: jinja
     - show_changes: False
+{%   if use_pg_metrics %}
+    - require:
+      - sls: postgres.telegraf_users
+{%   endif %}
 
 socmotd:
   file.managed:

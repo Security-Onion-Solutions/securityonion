@@ -361,6 +361,187 @@ check_fleet_server() {
   fi
 }
 
+TELEGRAF_PILLAR=/opt/so/saltstack/local/pillar/telegraf/soc_telegraf.sls
+TELEGRAF_CREDS=/opt/so/saltstack/local/pillar/telegraf/creds.sls
+INFLUXDB_DIRS=(/nsm/influxdb /opt/so/conf/influxdb)
+
+telegraf_creds_present() {
+  local mid=$1
+  [[ -n $(so-yaml.py get -r "$TELEGRAF_CREDS" "telegraf.postgres_creds.${mid}.user" 2>/dev/null) ]] &&
+    [[ -n $(so-yaml.py get -r "$TELEGRAF_CREDS" "telegraf.postgres_creds.${mid}.pass" 2>/dev/null) ]]
+}
+
+# An unreadable docker or directory state counts as present so the POSTGRES path
+# asks, or refuses on -y, rather than letting a highstate delete data unannounced.
+influxdb_container_exists() {
+  local names
+  names=$(docker ps -a --format '{{.Names}}' 2>/dev/null) || return 0
+  grep -qx so-influxdb <<< "$names"
+}
+
+influxdb_present() {
+  local dir contents
+  influxdb_container_exists && return 0
+  for dir in "${INFLUXDB_DIRS[@]}"; do
+    [[ -e $dir ]] || continue
+    contents=$(ls -A "$dir" 2>/dev/null) || return 0
+    [[ -n $contents ]] && return 0
+  done
+  return 1
+}
+
+set_influxdb_size() {
+  local dir
+  local -a existing=()
+  for dir in "${INFLUXDB_DIRS[@]}"; do
+    [[ -e $dir ]] && existing+=("$dir")
+  done
+  INFLUXDB_SIZE=0
+  (( ${#existing[@]} == 0 )) && return 0
+  if ! INFLUXDB_SIZE=$(set -o pipefail; du -sch "${existing[@]}" 2>/dev/null | tail -n 1 | cut -f1) || [[ -z $INFLUXDB_SIZE ]]; then
+    FINAL_MESSAGE_QUEUE+=("WARNING: Unable to measure the size of InfluxDB's data in ${INFLUXDB_DIRS[*]}.")
+    INFLUXDB_SIZE="an unknown amount"
+  fi
+}
+
+influxdb_switch_prompt() {
+  local output answer mid mids
+  local -a missing=()
+
+  # read the pillar files rather than salt, as influxdb_switch_apply must while salt-master is stopped
+  output=$(so-yaml.py get -r "$TELEGRAF_PILLAR" telegraf.output 2>/dev/null) ||
+    output=$(so-yaml.py get -r "$DEFAULT_SALT_DIR/salt/telegraf/defaults.yaml" telegraf.output 2>/dev/null) ||
+    output=INFLUXDB
+  output=${output^^}
+
+  if [[ "$output" == "POSTGRES" ]]; then
+    if ! telegraf_creds_present "$MINIONID"; then
+      echo ""
+      echo "The metrics output is POSTGRES, but this manager has no Telegraf Postgres credentials."
+      echo "The upgrade cannot complete without them. soup has not changed anything."
+      echo ""
+      echo "Add them, then run soup again:"
+      echo "  sudo so-telegraf-cred add $MINIONID"
+      echo ""
+      exit 0
+    fi
+    influxdb_present || return 0
+    set_influxdb_size
+
+    if [[ -n $UNATTENDED ]]; then
+      if [[ -n $DELETES_ACCEPTED ]]; then
+        INFLUX_DELETE_ACCEPTED=1
+        echo "InfluxDB ($INFLUXDB_SIZE) is still present on this POSTGRES grid; its deletion was accepted with --deletes-accepted."
+        return 0
+      fi
+      echo ""
+      echo "The metrics output is POSTGRES, so this upgrade would remove InfluxDB and delete"
+      echo "all of its data ($INFLUXDB_SIZE). The deletion cannot be undone. soup has not changed anything."
+      echo ""
+      echo "To continue, choose one of the following:"
+      echo "  - Accept the deletion: sudo soup -y --deletes-accepted"
+      echo "  - Confirm the deletion at the prompt: sudo soup"
+      echo "  - Save the data if needed and remove InfluxDB by hand, then run sudo soup -y again:"
+      # the installed release's scheduled highstate would otherwise start InfluxDB again before soup runs
+      echo "      sudo so-yaml.py replace /opt/so/saltstack/local/pillar/minions/$MINIONID.sls influxdb.enabled false"
+      echo "      sudo docker rm -f so-influxdb"
+      echo "      sudo find ${INFLUXDB_DIRS[*]} -mindepth 1 -delete"
+      echo ""
+      exit 0
+    fi
+
+    echo ""
+    echo "The metrics output is POSTGRES, but InfluxDB is still on this manager with $INFLUXDB_SIZE"
+    echo "of old data. This upgrade removes InfluxDB and deletes all of that data, and the"
+    echo "deletion cannot be undone."
+    echo "Exit now if you want to save or export the data first, then run soup again."
+    echo ""
+    read -rp "Press C to continue with the upgrade or E to exit: " answer
+    if [[ "$answer" != [cC] ]]; then
+      echo "Exiting soup"
+      exit 0
+    fi
+    return 0
+  fi
+
+  # releases before 3.1.0 have no Telegraf credentials; influxdb_switch_apply creates them on a switch
+  [[ $INSTALLEDVERSION =~ ^(2\.|3\.0\.) ]] && INFLUX_CREATE_CREDS=1
+
+  if ! mids=$(salt-key --out=json --list=accepted 2>/dev/null | jq -r '.minions[]?' 2>/dev/null) || [[ -z $mids ]]; then
+    missing=("(unable to list accepted minions)")
+  else
+    INFLUX_SWITCH_MINIONS=$mids
+    if [[ -z $INFLUX_CREATE_CREDS ]]; then
+      for mid in $mids; do
+        telegraf_creds_present "$mid" || missing+=("$mid")
+      done
+    fi
+  fi
+  if (( ${#missing[@]} > 0 )); then
+    FINAL_MESSAGE_QUEUE+=("NOTE: soup did not offer to move metrics from InfluxDB to Postgres because these nodes have no Telegraf Postgres credentials: ${missing[*]}")
+    FINAL_MESSAGE_QUEUE+=("    - Add them with sudo so-telegraf-cred add <minion_id>; the next soup will offer the switch.")
+    return 0
+  fi
+
+  if [[ -n $UNATTENDED ]]; then
+    FINAL_MESSAGE_QUEUE+=("NOTE: InfluxDB will be removed in a future Security Onion release, and this grid still stores metrics in it (telegraf.output is $output).")
+    FINAL_MESSAGE_QUEUE+=("    - Setting telegraf.output to POSTGRES in Configuration switches the grid to Postgres and deletes InfluxDB and all its data.")
+    return 0
+  fi
+
+  echo ""
+  echo "InfluxDB will be removed in a future Security Onion release. This grid stores its"
+  echo "metrics in InfluxDB (telegraf.output is $output)."
+  echo ""
+  echo "Every grid must move its metrics to Postgres before that release. Existing InfluxDB"
+  echo "metrics are not migrated."
+  echo ""
+  echo "Switching now points Telegraf at Postgres and removes InfluxDB, deleting all of its"
+  echo "data, during this upgrade. This cannot be undone, and switching back afterwards is"
+  echo "not supported. InfluxDB's alarm checks are deleted with it; the Postgres recommended"
+  echo "alarms can be added from the Grid page."
+  echo ""
+  read -rp "Switch metrics to Postgres now? [y/N]: " answer
+  if [[ "$answer" == [yY] ]]; then
+    INFLUX_SWITCH_ACCEPTED=1
+  else
+    echo "Keeping telegraf.output set to $output."
+  fi
+}
+
+influxdb_switch_apply() {
+  local mid
+  local -a failed=()
+  [[ -n $INFLUX_SWITCH_ACCEPTED ]] || return 0
+  if [[ -n $INFLUX_CREATE_CREDS ]]; then
+    echo "Creating Telegraf Postgres credentials for accepted minions."
+    for mid in $INFLUX_SWITCH_MINIONS; do
+      bash "$UPDATE_DIR/salt/manager/tools/sbin/so-telegraf-cred" add "$mid" || failed+=("$mid")
+    done
+    if (( ${#failed[@]} > 0 )); then
+      FINAL_MESSAGE_QUEUE+=("WARNING: Unable to create Telegraf Postgres credentials for these nodes, so the grid stays on its current metrics output: ${failed[*]}")
+      FINAL_MESSAGE_QUEUE+=("    - Once their credentials exist, set telegraf.output to POSTGRES in Configuration to switch.")
+      return 0
+    fi
+  fi
+  echo "Setting telegraf.output to POSTGRES in $TELEGRAF_PILLAR."
+  if ! { mkdir -p "$(dirname "$TELEGRAF_PILLAR")" && touch "$TELEGRAF_PILLAR" &&
+         so-yaml.py replace "$TELEGRAF_PILLAR" telegraf.output POSTGRES; }; then
+    FINAL_MESSAGE_QUEUE+=("WARNING: Unable to set telegraf.output to POSTGRES in $TELEGRAF_PILLAR, so metrics stay in InfluxDB. Set it in Configuration to switch.")
+    return 0
+  fi
+  chown socore:socore "$TELEGRAF_PILLAR" 2>/dev/null || true
+}
+
+influxdb_retire_check() {
+  [[ "$(so_telegraf_output 2>/dev/null)" == "POSTGRES" ]] || return 0
+  if influxdb_container_exists; then
+    FINAL_MESSAGE_QUEUE+=("NOTE: InfluxDB is still on this manager. The next highstate tries again to remove it and delete all its data.")
+  elif [[ -n $INFLUX_DELETE_ACCEPTED ]]; then
+    FINAL_MESSAGE_QUEUE+=("NOTE: This upgrade removed InfluxDB and deleted all its data, as accepted with --deletes-accepted.")
+  fi
+}
+
 check_saltmaster_status() {
   set +e
   echo "Waiting on the Salt Master service to be ready."
@@ -1247,6 +1428,18 @@ remove_auto_apply_batch_wait() {
       FINAL_MESSAGE_QUEUE+=("    - sudo so-yaml.py remove $pillar_file salt.auto_apply.batch_wait")
     fi
   done
+}
+
+check_soc_postgres_upgrade() {
+  local image
+  [[ "$(so_telegraf_output 2>/dev/null)" != "INFLUXDB" ]] || return 0
+  telegraf_creds_present "$MINIONID" || return 0
+  image=$(docker inspect --format '{{.Config.Image}}' so-soc 2>/dev/null) || image=
+  if [[ "$image" != *":$NEWVERSION" ]]; then
+    echo ""
+    echo "WARNING: SOC was not upgraded to $NEWVERSION because the Telegraf Postgres role setup failed. Fix Postgres, then run a highstate:"
+    echo "    - sudo salt-call state.highstate"
+  fi
 }
 
 post_to_3.5.0() {
@@ -2164,6 +2357,10 @@ main() {
   check_cluster_health
   check_fleet_server
 
+  if [[ "$is_hotfix" != "true" ]]; then
+    influxdb_switch_prompt
+  fi
+
   echo "Checking for Salt Master and Minion updates."
   upgrade_check_salt
   set -e
@@ -2253,6 +2450,7 @@ main() {
       echo "Running so-config-backup script."
       /sbin/so-config-backup
     fi
+    influxdb_switch_apply
 
     echo ""
     echo "Copying new Security Onion code from $UPDATE_DIR to $DEFAULT_SALT_DIR."
@@ -2330,7 +2528,7 @@ main() {
     fi
     set -e
     
-    highstate
+    highstate || { rc=$?; check_soc_postgres_upgrade; exit $rc; }
     check_saltmaster_status
     postupgrade_changes
     [[ $is_airgap -eq 0 ]] && unmount_update
@@ -2404,6 +2602,8 @@ For more information, please see $DOC_BASE_URL/soup#distributed-deployments.
 EOF
 
     fi
+
+    influxdb_retire_check
   fi
 
   if [ "$NOTIFYCUSTOMELASTICCONFIG" = true ] ; then
@@ -2431,6 +2631,16 @@ fi
   echo "### soup has been served at $(date) ###"
 }
 
+soup_args=()
+for arg in "$@"; do
+  if [[ "$arg" == "--deletes-accepted" ]]; then
+    DELETES_ACCEPTED=true
+  else
+    soup_args+=("$arg")
+  fi
+done
+set -- "${soup_args[@]}"
+
 while getopts ":b:f:y" opt; do
   case ${opt} in
     b )
@@ -2454,7 +2664,7 @@ while getopts ":b:f:y" opt; do
       ISOLOC="$OPTARG"
     ;;
     \? )
-      echo "Usage: soup [-b] [-y] [-f <iso location>]"
+      echo "Usage: soup [-b] [-y] [--deletes-accepted] [-f <iso location>]"
       exit 1
     ;;
     : )

@@ -399,6 +399,16 @@ function syncElastic() {
   fi
 }
 
+function syncInfluxdbUser() {
+  local op=$1
+  local email=$2
+  if ! docker ps -a --format '{{.Names}}' < /dev/null | grep -qx so-influxdb; then
+    echo "Skipped InfluxDB $op for $email: the so-influxdb container does not exist, so InfluxDB was not changed." >&2
+    return 0
+  fi
+  so-influxdb-manage "$op" "$email"
+}
+
 function syncAll() {
   ensureRoleFileExists
 
@@ -594,9 +604,9 @@ case "${operation}" in
     createUser "$email" "${role:-$DEFAULT_ROLE}" "${firstName}" "${lastName}" "${note}"
     syncAll
     echo "Successfully added new user to SOC"
-    echo "$password" | so-influxdb-manage useradd "$email"
+    echo "$password" | syncInfluxdbUser useradd "$email"
     if [[ "$role" == "superuser" ]]; then
-      echo "$password" | so-influxdb-manage userpromote "$email"
+      echo "$password" | syncInfluxdbUser userpromote "$email"
     fi
     ;;
 
@@ -616,7 +626,7 @@ case "${operation}" in
       syncElastic
       echo "Successfully added role to user"
       if [[ "$role" == "superuser" ]]; then
-        echo "$password" | so-influxdb-manage userpromote "$email"
+        echo "$password" | syncInfluxdbUser userpromote "$email"
       fi
     fi
     ;;
@@ -632,7 +642,7 @@ case "${operation}" in
     syncElastic
     echo "Successfully removed role from user"
     if [[ "$role" == "superuser" ]]; then
-      echo "$password" | so-influxdb-manage userdemote "$email"
+      echo "$password" | syncInfluxdbUser userdemote "$email"
     fi
     ;;
 
@@ -644,7 +654,7 @@ case "${operation}" in
     updateUserPassword "$email"
     syncAll
     echo "Successfully updated user password"
-    echo "$password" | so-influxdb-manage userpass "$email"
+    echo "$password" | syncInfluxdbUser userpass "$email"
     ;;
 
   "profile")
@@ -664,7 +674,7 @@ case "${operation}" in
     updateStatus "$email" 'active'
     syncAll
     echo "Successfully enabled user"
-    so-influxdb-manage userenable "$email"
+    syncInfluxdbUser userenable "$email"
     ;;
 
   "disable")
@@ -675,7 +685,7 @@ case "${operation}" in
     updateStatus "$email" 'locked'
     syncAll
     echo "Successfully disabled user"
-    so-influxdb-manage userdisable "$email"
+    syncInfluxdbUser userdisable "$email"
     ;;    
 
   "delete")
@@ -686,7 +696,7 @@ case "${operation}" in
     deleteUser "$email"
     syncAll
     echo "Successfully deleted user"
-    so-influxdb-manage userdel "$email"
+    syncInfluxdbUser userdel "$email"
     ;;
 
   "sync")

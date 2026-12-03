@@ -232,10 +232,20 @@ suricata:
   - state: suricata
     tgt: 'G@role:so-eval or G@role:so-heavynode or G@role:so-import or G@role:so-sensor or G@role:so-standalone'
 
-# telegraf: universal.
+# telegraf: universal, then the manager states that follow the output setting.
+# They run after telegraf so InfluxDB is retired and SOC switches metrics
+# modules only once the nodes already point at the new output.
 telegraf:
   - state: telegraf
     tgt: '*'
+  - state: influxdb
+    tgt: 'G@role:so-eval or G@role:so-import or G@role:so-manager or G@role:so-managerhype or G@role:so-managersearch or G@role:so-standalone'
+  - state: nginx
+    tgt: 'G@role:so-eval or G@role:so-import or G@role:so-manager or G@role:so-managerhype or G@role:so-managersearch or G@role:so-standalone'
+  - state: firewall
+    tgt: 'G@role:so-eval or G@role:so-import or G@role:so-manager or G@role:so-managerhype or G@role:so-managersearch or G@role:so-standalone'
+  - state: soc
+    tgt: 'G@role:so-eval or G@role:so-import or G@role:so-manager or G@role:so-managerhype or G@role:so-managersearch or G@role:so-standalone'
 
 # versionlock: universal (top-of-file '*' branch in salt/top.sls).
 versionlock:

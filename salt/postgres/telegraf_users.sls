@@ -6,15 +6,11 @@
 {% from 'allowed_states.map.jinja' import allowed_states %}
 {% if sls.split('.')[0] in allowed_states %}
 {%   from 'vars/globals.map.jinja' import GLOBALS %}
-{%   from 'telegraf/map.jinja' import TELEGRAFMERGED %}
 
 {# postgres.enabled declares the so-postgres container and postgres_wait_ready
    that the requires below reference. Salt de-duplicates the circular include. #}
 include:
   - postgres.enabled
-
-{% set TG_OUT = TELEGRAFMERGED.output | upper %}
-{% if TG_OUT in ['POSTGRES', 'BOTH'] %}
 
 # Ensure the shared Telegraf database exists. init-db.sh only runs on a
 # fresh data dir, so hosts upgraded onto an existing /nsm/postgres volume
@@ -69,8 +65,6 @@ postgres_telegraf_retention_reconcile:
     - require:
       - cmd: postgres_telegraf_group_role
       - file: postgres_sbin
-
-{% endif %}
 
 {% else %}
 

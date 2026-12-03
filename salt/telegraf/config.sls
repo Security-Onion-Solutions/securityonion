@@ -158,6 +158,21 @@ tgraf_sbin_jinja:
     - defaults:
         CONTAINER_STATS: {{ TELEGRAFMERGED.container_stats }}
 
+{%   set tg_output = TELEGRAFMERGED.output | upper %}
+{%   set pg_creds = salt['pillar.get']('telegraf:postgres_creds:' ~ GLOBALS.minion_id, {}) %}
+{%   set pg_creds_missing = tg_output in ['POSTGRES', 'BOTH'] and not (pg_creds.get('user') and pg_creds.get('pass')) %}
+{%   if pg_creds_missing %}
+{%     set pg_creds_text = 'Telegraf Postgres credentials for ' ~ GLOBALS.minion_id ~ ' are missing from the pillar. On the manager, run so-telegraf-cred add ' ~ GLOBALS.minion_id ~ ', then run a highstate on this node.' %}
+telegraf_postgres_creds_missing:
+{%     if tg_output == 'POSTGRES' %}
+  test.fail_without_changes:
+    - comment: {{ pg_creds_text | tojson }}
+{%     else %}
+  test.show_notification:
+    - text: {{ pg_creds_text | tojson }}
+{%     endif %}
+{%   endif %}
+
 tgrafconf:
   file.managed:
     - name: /opt/so/conf/telegraf/etc/telegraf.conf
@@ -171,6 +186,10 @@ tgrafconf:
         GLOBALS: {{ GLOBALS }}
         TELEGRAFMERGED: {{ TELEGRAFMERGED }}
         LOGSTASH_MERGED: {{ LOGSTASH_MERGED }}
+{%   if pg_creds_missing %}
+    - require:
+      - test: telegraf_postgres_creds_missing
+{%   endif %}
 
 # this file will be read by telegraf to send node details (management interface, monitor interface, etc)
 # into influx
