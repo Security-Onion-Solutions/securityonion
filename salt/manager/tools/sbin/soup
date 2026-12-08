@@ -2202,6 +2202,7 @@ main() {
     check_os_updates
   fi
 
+  export SOUP_ILM_NONFATAL=true
   if [ "$is_hotfix" == "true" ]; then
     SOUP_UPGRADE_STARTED=true
     echo "Applying $HOTFIXVERSION hotfix"
@@ -2216,6 +2217,7 @@ main() {
     echo "Hotfix applied"
     enable_highstate
     highstate
+    unset SOUP_ILM_NONFATAL
     # Record the hotfix only after the highstate succeeds. /etc/sohotfix is written
     # solely by soup (no salt state manages it), so deferring the write means a failed
     # hotfix highstate leaves the old hotfix value and re-running soup re-applies it,
@@ -2314,8 +2316,6 @@ main() {
 
     enable_highstate
 
-    export SOUP_ILM_NONFATAL=true
-
     echo ""
     echo "Running a highstate at $(date +"%T.%6N"). This could take several minutes."
     set +e
@@ -2372,7 +2372,6 @@ main() {
 
     # Everything beyond this is post-upgrade checking, don't fail past this point if something here causes an error
     set +e
-    check_ilm_policy_load_failures
 
     echo "Checking the number of minions."
     NUM_MINIONS=$(ls /opt/so/saltstack/local/pillar/minions/*_*.sls | grep -v adv_ | wc -l)
@@ -2432,6 +2431,9 @@ EOF
 
     fi
   fi
+
+  set +e
+  check_ilm_policy_load_failures
 
   if [ "$NOTIFYCUSTOMELASTICCONFIG" = true ] ; then
 
