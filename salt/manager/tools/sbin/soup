@@ -1249,6 +1249,29 @@ remove_auto_apply_batch_wait() {
   done
 }
 
+check_ilm_policy_load_failures() {
+  [[ -f /opt/so/state/esilm.txt ]] && return 0
+
+  local ilm_out ilm_errors fail_count first_failure
+  ilm_out=$(SOUP_ILM_NONFATAL='' /usr/sbin/so-elasticsearch-ilm-policy-load 2>&1) && return 0
+  ilm_errors=$(sed -n '/^ERROR: Failed to load ILM policy(s):/,$ { /^ - /p; }' <<< "$ilm_out")
+  fail_count=$(grep -c '^ - ' <<< "$ilm_errors" || true)
+  first_failure=$(head -n 1 <<< "$ilm_errors")
+
+  if [[ $fail_count -gt 0 ]]; then
+    FINAL_MESSAGE_QUEUE+=(
+      "WARNING: ${fail_count} Elasticsearch ILM policy(s) failed to load during this upgrade. Future highstates will continue to report this error until the invalid ILM policy override(s) are fixed in SOC (Administration > Configuration > elasticsearch > index_settings). Example failure:
+${first_failure}"
+      "To see the full list of failed ILM policies and Elasticsearch error reasons, run:
+    - sudo so-elasticsearch-ilm-policy-load"
+    )
+  else
+    FINAL_MESSAGE_QUEUE+=(
+      "WARNING: Elasticsearch ILM policies did not finish loading during this upgrade. Run 'sudo so-elasticsearch-ilm-policy-load' to inspect the error and fix any invalid ILM policy override(s) in SOC (Administration > Configuration > elasticsearch > index_settings)."
+    )
+  fi
+}
+
 post_to_3.5.0() {
   # Generate 9.4.10 elastic agent installers
   echo "Regenerating Elastic Agent Installers"
@@ -2291,6 +2314,8 @@ main() {
 
     enable_highstate
 
+    export SOUP_ILM_NONFATAL=true
+
     echo ""
     echo "Running a highstate at $(date +"%T.%6N"). This could take several minutes."
     set +e
@@ -2340,12 +2365,14 @@ main() {
       echo "Running final Elastic states at $(date +"%T.%6N"), after upgrade to $NEWVERSION"
       salt-call state.apply elasticsearch,elasticfleet queue=True
     fi
+    unset SOUP_ILM_NONFATAL
     
     echo ""
     echo "Upgrade to $NEWVERSION complete."
 
     # Everything beyond this is post-upgrade checking, don't fail past this point if something here causes an error
     set +e
+    check_ilm_policy_load_failures
 
     echo "Checking the number of minions."
     NUM_MINIONS=$(ls /opt/so/saltstack/local/pillar/minions/*_*.sls | grep -v adv_ | wc -l)
