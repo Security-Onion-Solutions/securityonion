@@ -1112,6 +1112,32 @@ soc:
               description: A whitelist of fields to return when OnionAI uses the query_events tool. All other fields are removed. One field per line.
               global: True
               multiline: True
+            queryNotifications:
+              defaultLimit:
+                description: Number of notifications Onion AI reads with the query_notifications tool when it doesn't ask for a specific number. Must be greater than 0. Values above maxLimit use maxLimit.
+                global: True
+                advanced: True
+                forcedType: int
+              maxLimit:
+                description: Maximum number of notifications Onion AI may read with one query_notifications call. Must be greater than 0. Higher values put more notification text into the model's context.
+                global: True
+                advanced: True
+                forcedType: int
+              summaryMaxLength:
+                description: Maximum number of characters of each notification summary that query_notifications returns to Onion AI. Must be greater than 0. Longer summaries are shortened.
+                global: True
+                advanced: True
+                forcedType: int
+              fieldValueMaxLength:
+                description: Maximum number of characters of each notification field value that query_notifications returns to Onion AI. Must be greater than 0. Longer values are shortened. Link values are never shortened.
+                global: True
+                advanced: True
+                forcedType: int
+              maxEntries:
+                description: Maximum number of fields, of links, and of attachment names, each counted separately, per notification that query_notifications returns to Onion AI. Must be greater than 0. The result tells Onion AI how many were left out.
+                global: True
+                advanced: True
+                forcedType: int
       client:
         assistant:
           enabled:
@@ -1317,6 +1343,69 @@ soc:
           staleMetricsMs:
             description: The age in milliseconds of node metrics when they are considered stale. Stale metrics have a faded appearance on the Grid screen.
             global: True
+          recommendedAlarms:
+            description: Recommended alarms offered on the Grid page's Alarms tab and Options dialog.
+            global: True
+            advanced: True
+            forcedType: "[]{}"
+            syntax: json
+            helpLink: grid
+            uiElements:
+            - field: name
+              label: Name
+              required: True
+            - field: metric
+              label: Metric
+              required: True
+            - field: metricKey
+              label: Metric Key
+              required: False
+            - field: operator
+              label: Operator
+              required: True
+              options:
+                - gt
+                - gte
+                - lt
+                - lte
+                - eq
+                - ne
+                - contains
+            - field: threshold
+              label: Threshold
+              required: True
+              forcedType: string
+            - field: durationSeconds
+              label: Duration Seconds
+              required: False
+              forcedType: int
+            - field: severity
+              label: Severity
+              required: True
+              options:
+                - critical
+                - high
+                - medium
+                - low
+                - info
+            - field: clearedSeverity
+              label: Cleared Severity
+              required: False
+              options:
+                - none
+                - critical
+                - high
+                - medium
+                - low
+                - info
+            - field: enabled
+              label: Enabled
+              required: False
+              forcedType: bool
+            - field: note
+              label: Note
+              required: False
+              multiline: True
         case:
           analyzerNodeId:
             description: The node ID on which analyzers will be executed.

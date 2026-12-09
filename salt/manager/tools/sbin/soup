@@ -5,7 +5,6 @@
 # https://securityonion.net/license; you may not use this file except in compliance with the
 # Elastic License 2.0.
 
-
 . /usr/sbin/so-common
 . /usr/sbin/so-image-common
 
@@ -17,7 +16,9 @@ INSTALLEDVERSION=$(cat /etc/soversion)
 # not finish its post-upgrade steps; its contents are the resume point. It is read
 # here before preupgrade_changes mutates INSTALLEDVERSION and before any highstate
 # stamps /etc/soversion from the pillar.
+
 POSTVERSION_FILE=/etc/sopostversion
+
 if [ -f "$POSTVERSION_FILE" ]; then
   POSTVERSION=$(cat "$POSTVERSION_FILE")
 else
@@ -120,9 +121,6 @@ check_err() {
       ;;
       161)
         echo 'Required intermediate Elasticsearch upgrade not complete'
-      ;;
-      162)
-        echo 'One or more Elastic Agent nodes do not support the x86-64-v3 CPU instruction set'
       ;;
       170)
         echo "Intermediate upgrade completed successfully to $next_step_so_version, but next soup to Security Onion $originally_requested_so_version could not be started automatically."
@@ -351,83 +349,6 @@ check_cluster_health() {
   exit 0
 }
 
-no_soup_for_you() {
-  echo ""
-  echo "No soup for you!"
-  exit 162
-}
-
-check_cpu_compatibility() {
-  # Roles running a container built from the so-elastic-agent image; mirrors the
-  # elasticagent and elasticfleet entries in salt/reactor/pillar_push_map.yaml.
-  local cpu_target='G@role:so-heavynode or G@role:so-eval or G@role:so-fleet or G@role:so-import or G@role:so-manager or G@role:so-managerhype or G@role:so-managersearch or G@role:so-standalone'
-  local expected_nodes cpu_results node result confirm
-  local -a unsupported=() offline=()
-
-  echo "Checking that Elastic Agent nodes support the x86-64-v3 CPU instruction set now required by Elastic."
-
-  if [[ "$SKIP_CPU_CHECK" == "true" ]]; then
-    printf "\nSkipping the x86-64-v3 CPU check because --skip-cpu-check was specified.\n\n"
-    return
-  fi
-
-  # Nodes that never answer are absent from the results, so diff against who should have.
-  expected_nodes=$(salt -C "$cpu_target" --preview-target --out=json 2>/dev/null | jq -r '.[]?') || true
-  if [[ -z "$expected_nodes" ]]; then
-    printf "\nCould not determine which nodes run the Elastic Agent, so the x86-64-v3 CPU check cannot run.\n"
-    no_soup_for_you
-  fi
-
-  cpu_results=$(salt -t 30 -C "$cpu_target" cmd.run "/lib64/ld-linux-x86-64.so.2 --help | grep x86-64-v3" --out=json 2>/dev/null) || true
-
-  while IFS= read -r node; do
-    [[ -z "$node" ]] && continue
-    result=$(jq -r --arg node "$node" '.[$node] // empty' <<< "$cpu_results" 2>/dev/null)
-    if [[ -z "$result" || "$result" == *"did not return"* ]]; then
-      offline+=("$node")
-    elif [[ "$result" != *"x86-64-v3 (supported"* ]]; then
-      # glibc appends "(supported, searched)" only when supported; the open paren keeps
-      # this from matching a future "(unsupported".
-      unsupported+=("$node")
-    fi
-  done <<< "$expected_nodes"
-
-  if [[ ${#unsupported[@]} -eq 0 && ${#offline[@]} -eq 0 ]]; then
-    printf "\nAll Elastic Agent nodes support x86-64-v3. We can proceed with SOUP.\n\n"
-    return
-  fi
-
-  echo ""
-  if [[ ${#unsupported[@]} -gt 0 ]]; then
-    echo "The following node(s) do NOT support the x86-64-v3 CPU instruction set:"
-    printf '  %s\n' "${unsupported[@]}"
-    echo ""
-    echo "Upstream Elastic now builds its binaries for x86-64-v3, so these nodes can no"
-    echo "longer run Elastic. Upgrading them WILL BREAK them."
-    echo ""
-  fi
-  if [[ ${#offline[@]} -gt 0 ]]; then
-    echo "The following node(s) did not respond and could not be checked:"
-    printf '  %s\n' "${offline[@]}"
-    echo ""
-    echo "These nodes are offline, so we cannot confirm they support x86-64-v3, which"
-    echo "upstream Elastic now requires."
-    echo ""
-  fi
-
-  if [[ -n $UNATTENDED ]]; then
-    echo "Unattended mode cannot prompt for an override. Re-run soup interactively, or pass --skip-cpu-check to bypass this check."
-    no_soup_for_you
-  fi
-
-  read -rp "Type 'override' to continue anyway, or press Enter to exit: " confirm
-  if [[ "${confirm,,}" == "override" ]]; then
-    printf "\nOverride accepted. Continuing at your own risk.\n\n"
-  else
-    no_soup_for_you
-  fi
-}
-
 check_fleet_server() {
   echo "Checking that Elastic Fleet Server is responding."
   # Modeled on the wait_for_so-elastic-fleet state check in elasticfleet/enabled.sls,
@@ -607,6 +528,7 @@ preupgrade_changes() {
     [[ "$INSTALLEDVERSION" == "3.1.0" ]] && up_to_3.2.0
     [[ "$INSTALLEDVERSION" == "3.2.0" ]] && up_to_3.3.0
     [[ "$INSTALLEDVERSION" == "3.3.0" ]] && up_to_3.4.0
+    [[ "$INSTALLEDVERSION" == "3.4.0" ]] && up_to_3.5.0
     true
 }
 
@@ -626,6 +548,7 @@ postupgrade_changes() {
     [[ "$POSTVERSION" == "3.1.0" ]] && post_to_3.2.0
     [[ "$POSTVERSION" == "3.2.0" ]] && post_to_3.3.0
     [[ "$POSTVERSION" == "3.3.0" ]] && post_to_3.4.0
+    [[ "$POSTVERSION" == "3.4.0" ]] && post_to_3.5.0
     # All applicable post-upgrade steps completed; clear the resume marker.
     rm -f "$POSTVERSION_FILE"
     true
@@ -1145,17 +1068,31 @@ telegraf_repair() {
   # when there is something to repair, so everyone else is left alone.
   local repair=/usr/sbin/so-telegraf-repair
   [[ -x "$repair" ]] || return 0
-  docker ps --format '{{.Names}}' | grep -qx so-postgres || return 0
+  local state
+  state=$(docker inspect -f '{{.State.Running}} {{.State.Restarting}}' so-postgres 2>/dev/null) || return 0
+  if [[ "$state" != "true false" ]]; then
+    echo "  so-postgres is not running; skipping the Telegraf partition check."
+    FINAL_MESSAGE_QUEUE+=("WARNING: so-postgres is not running, so Telegraf partitions were not checked. If /nsm is full, follow \"Telegraf Partition Repair\" at:")
+    FINAL_MESSAGE_QUEUE+=("    - https://securityonion.net/docs/postgresql")
+    return 0
+  fi
 
   echo "Checking Telegraf metric partitions."
-  local status=0
-  "$repair" --check >> "$SOUP_LOG" 2>&1 || status=$?
+  local out status=0
+  out=$("$repair" --check 2>&1) || status=$?
+  echo "$out" >> "$SOUP_LOG"
   case "$status" in
     0) echo "  Telegraf partitions are healthy; nothing to repair." ;;
     1) echo "  Repairing stalled Telegraf partitions."
-       "$repair" --yes \
-         || echo "  warning: so-telegraf-repair failed; run it manually" >&2 ;;
-    *) echo "  Skipping; Telegraf is not storing metrics in Postgres on this host." ;;
+       if ! "$repair" --yes; then
+         echo "  warning: so-telegraf-repair failed; run it manually" >&2
+         FINAL_MESSAGE_QUEUE+=("WARNING: Telegraf partition repair failed; Postgres metrics will keep filling /nsm until it is repaired:")
+         FINAL_MESSAGE_QUEUE+=("    - sudo so-telegraf-repair")
+       fi ;;
+    2) echo "  Skipping: $(tail -n 1 <<<"$out")" ;;
+    *) echo "  warning: could not check Telegraf partitions" >&2
+       FINAL_MESSAGE_QUEUE+=("WARNING: Telegraf partitions could not be checked during the upgrade; run:")
+       FINAL_MESSAGE_QUEUE+=("    - sudo so-telegraf-repair --check") ;;
   esac
 }
 
@@ -1171,9 +1108,6 @@ post_to_3.3.0() {
 
 ### 3.4.0 Scripts ###
 up_to_3.4.0() {
-  # download 9.4.8 elastic agent packages
-  determine_elastic_agent_upgrade
-  
   set_soauth_range
 
   echo "Removing so-kratos, so-hydra and so-soc so they are recreated on the soauth network."
@@ -1251,10 +1185,6 @@ valid_soauth_range() {
 }
 
 post_to_3.4.0() {
-  # Generate 9.4.8 elastic agent installers
-  echo "Regenerating Elastic Agent Installers"
-  /sbin/so-elastic-agent-gen-installers
-  
   for idx in "metrics-logstash.node-default" "metrics-logstash.stack_monitoring.node-default"; do
     rollover_index "$idx"
   done
@@ -1281,6 +1211,83 @@ add_detection_runtime_fields() {
   fi
 }
 ### 3.4.0 End ###
+
+### 3.5.0 Scripts ###
+up_to_3.5.0() {
+  # download 9.4.10 elastic agent packages
+  determine_elastic_agent_upgrade
+  
+  remove_localrules_portgroup
+  remove_auto_apply_batch_wait
+
+  INSTALLEDVERSION=3.5.0
+}
+
+remove_localrules_portgroup() {
+  local pillar_file
+
+  for pillar_file in /opt/so/saltstack/local/pillar/firewall/{soc,adv}_firewall.sls; do
+    grep -qs localrules "$pillar_file" || continue
+    so-yaml.py get "$pillar_file" firewall 2>/dev/null | grep -q '\<localrules\>' || continue
+    echo "Removing the localrules portgroup from $pillar_file."
+    so-yaml.py remove "$pillar_file" firewall.portgroups.localrules
+    so-yaml.py purgelistitem "$pillar_file" firewall.role localrules
+  done
+}
+
+remove_auto_apply_batch_wait() {
+  local pillar_file
+
+  for pillar_file in /opt/so/saltstack/local/pillar/salt/{soc,adv}_salt.sls; do
+    grep -qs batch_wait "$pillar_file" || continue
+    so-yaml.py get -r "$pillar_file" salt.auto_apply.batch_wait >/dev/null 2>&1 || continue
+    echo "Removing salt.auto_apply.batch_wait from $pillar_file."
+    if ! so-yaml.py remove "$pillar_file" salt.auto_apply.batch_wait; then
+      FINAL_MESSAGE_QUEUE+=("WARNING: Unable to remove the unused salt.auto_apply.batch_wait setting from $pillar_file. It has no effect and can be removed manually:")
+      FINAL_MESSAGE_QUEUE+=("    - sudo so-yaml.py remove $pillar_file salt.auto_apply.batch_wait")
+    fi
+  done
+}
+
+check_ilm_policy_load_failures() {
+  [[ -f /opt/so/state/esilm.txt ]] && return 0
+
+  local ilm_out ilm_errors fail_count first_failure
+  ilm_out=$(SOUP_ILM_NONFATAL='' /usr/sbin/so-elasticsearch-ilm-policy-load 2>&1) && return 0
+  ilm_errors=$(sed -n '/^ERROR: Failed to load ILM policy(s):/,$ { /^ - /p; }' <<< "$ilm_out")
+  fail_count=$(grep -c '^ - ' <<< "$ilm_errors" || true)
+  first_failure=$(head -n 1 <<< "$ilm_errors")
+
+  if [[ $fail_count -gt 0 ]]; then
+    FINAL_MESSAGE_QUEUE+=(
+      "WARNING: ${fail_count} Elasticsearch ILM policy(s) failed to load during this upgrade. Future highstates will continue to report this error until the invalid ILM policy override(s) are fixed in SOC (Administration > Configuration > elasticsearch > index_settings). Example failure:
+${first_failure}"
+      "To see the full list of failed ILM policies and Elasticsearch error reasons, run:
+    - sudo so-elasticsearch-ilm-policy-load"
+    )
+  else
+    FINAL_MESSAGE_QUEUE+=(
+      "WARNING: Elasticsearch ILM policies did not finish loading during this upgrade. Run 'sudo so-elasticsearch-ilm-policy-load' to inspect the error and fix any invalid ILM policy override(s) in SOC (Administration > Configuration > elasticsearch > index_settings)."
+    )
+  fi
+}
+
+post_to_3.5.0() {
+  # Generate 9.4.10 elastic agent installers
+  echo "Regenerating Elastic Agent Installers"
+  /sbin/so-elastic-agent-gen-installers
+  
+  telegraf_repair
+  # ensure manager has new version of socloud.conf
+  if [[ $SALT_CLOUD_CONFIGURED == true ]]; then
+    salt-call state.apply salt.cloud.config concurrent=True || FINAL_MESSAGE_QUEUE+=("WARNING: Unable to update the salt-cloud profile. Run: sudo salt-call state.apply salt.cloud.config")
+  fi
+
+  rollover_index "logs-detections.alerts-so"
+
+  set_postversion 3.5.0
+}
+### 3.5.0 End ###
 
 
 repo_sync() {
@@ -1554,10 +1561,11 @@ verify_es_version_compatibility() {
       ["8.18.4"]="8.18.6 8.18.8 9.0.8"
 	    ["8.18.6"]="8.18.8 9.0.8"
 	    ["8.18.8"]="9.0.8"
-      ["9.0.8"]="9.3.3 9.3.7 9.4.5 9.4.8"
-      ["9.3.3"]="9.3.7 9.4.5 9.4.8"
-      ["9.3.7"]="9.4.5 9.4.8"
-      ["9.4.5"]="9.4.8"
+      ["9.0.8"]="9.3.3 9.3.7 9.4.5 9.4.8 9.4.10"
+      ["9.3.3"]="9.3.7 9.4.5 9.4.8 9.4.10"
+      ["9.3.7"]="9.4.5 9.4.8 9.4.10"
+      ["9.4.5"]="9.4.8 9.4.10"
+      ["9.4.8"]="9.4.10"
     )
 
     # Elasticsearch MUST upgrade through these versions
@@ -2168,8 +2176,6 @@ main() {
   echo "Let's see if we need to update Security Onion."
   upgrade_check
 
-  check_cpu_compatibility
-
   upgrade_space
 
   echo "Verifying Elasticsearch version compatibility across the grid before upgrading."
@@ -2196,6 +2202,7 @@ main() {
     check_os_updates
   fi
 
+  export SOUP_ILM_NONFATAL=true
   if [ "$is_hotfix" == "true" ]; then
     SOUP_UPGRADE_STARTED=true
     echo "Applying $HOTFIXVERSION hotfix"
@@ -2210,6 +2217,7 @@ main() {
     echo "Hotfix applied"
     enable_highstate
     highstate
+    unset SOUP_ILM_NONFATAL
     # Record the hotfix only after the highstate succeeds. /etc/sohotfix is written
     # solely by soup (no salt state manages it), so deferring the write means a failed
     # hotfix highstate leaves the old hotfix value and re-running soup re-applies it,
@@ -2357,6 +2365,7 @@ main() {
       echo "Running final Elastic states at $(date +"%T.%6N"), after upgrade to $NEWVERSION"
       salt-call state.apply elasticsearch,elasticfleet queue=True
     fi
+    unset SOUP_ILM_NONFATAL
     
     echo ""
     echo "Upgrade to $NEWVERSION complete."
@@ -2423,6 +2432,9 @@ EOF
     fi
   fi
 
+  set +e
+  check_ilm_policy_load_failures
+
   if [ "$NOTIFYCUSTOMELASTICCONFIG" = true ] ; then
 
     cat << EOF
@@ -2448,23 +2460,12 @@ fi
   echo "### soup has been served at $(date) ###"
 }
 
-SKIP_CPU_CHECK=false
-declare -a SOUP_ARGS=()
-for arg in "$@"; do
-  if [[ "$arg" == "--skip-cpu-check" ]]; then
-    SKIP_CPU_CHECK=true
-  else
-    SOUP_ARGS+=("$arg")
-  fi
-done
-set -- "${SOUP_ARGS[@]}"
-
 while getopts ":b:f:y" opt; do
   case ${opt} in
     b )
       BATCHSIZE="$OPTARG"
       # Accept either a plain count (e.g. 5) or a percentage (e.g. 25%); passed through
-      # to so-soup-grid-highstate --batch, which salt's batch/batch_wait accepts in both forms.
+      # to so-soup-grid-highstate --batch, which salt's batch accepts in both forms.
       if ! [[ "$BATCHSIZE" =~ ^[1-9][0-9]*%?$ ]]; then
         echo "Batch size must be a number greater than 0, optionally with a trailing % (e.g. 5 or 25%)."
         exit 1
@@ -2482,7 +2483,7 @@ while getopts ":b:f:y" opt; do
       ISOLOC="$OPTARG"
     ;;
     \? )
-      echo "Usage: soup [-b] [-y] [-f <iso location>] [--skip-cpu-check]"
+      echo "Usage: soup [-b] [-y] [-f <iso location>]"
       exit 1
     ;;
     : )
