@@ -4,125 +4,236 @@
 # or more contributor license agreements. Licensed under the Elastic License 2.0; you may not use
 # this file except in compliance with the Elastic License 2.0.
 
-#so-elastic-agent-gen-installers $FleetHostURLs $EnrollmentToken 
-
 {% from 'vars/globals.map.jinja' import GLOBALS %}
+BUILDER_IMAGE="{{ GLOBALS.registry_host }}:5000/{{ GLOBALS.image_repo }}/so-elastic-agent-builder:{{ GLOBALS.so_version }}"
+{% raw %}
 
 . /usr/sbin/so-common
 . /usr/sbin/so-elastic-fleet-common
 
 LOG="/opt/so/log/elasticfleet/so-elastic-agent-gen-installers.log"
+LOCK_FILE="/var/lock/so-elastic-agent-gen-installers.lock"
+LOCK_WAIT_SECONDS=900
+MAX_JOBS=2
+BUILDER_LABEL="so-agent-builder=true"
+WORKSPACE="/nsm/elastic-agent-workspace"
+FILES_DIR="/opt/so/saltstack/local/salt/elasticfleet/files"
+INSTALLERS_DIR="${FILES_DIR}/so_agent-installers"
+PUBLISH_DIR="/nsm/elastic-fleet/so_agent-installers"
+WIN_EXE="${FILES_DIR}/so-elastic-agent_windows_amd64.exe"
+EXPECTED_ARTIFACTS=( "so-elastic-agent_linux_amd64" "so-elastic-agent_windows_amd64" "so-elastic-agent_darwin_amd64"
+    "so-elastic-agent_darwin_arm64" "so-elastic-agent_windows_amd64_msi" )
+OSARCH=( "linux-x86_64" "windows-x86_64" "darwin-x86_64" "darwin-aarch64" )
+GOTARGETOS=( "windows" "linux" "darwin" "darwin/arm64" )
+PARALLEL_MODE=1
+JOB_PIDS=()
 
-# get the variables needed such as ELASTIC_AGENT_TARBALL_VERSION
+mkdir -p "$(dirname "$LOG")"
+exec 9>"$LOCK_FILE" || exit 1
+if ! flock -w "$LOCK_WAIT_SECONDS" 9; then
+    echo "$(date) - ERROR: Timed out waiting ${LOCK_WAIT_SECONDS}s for lock $LOCK_FILE." | tee -a "$LOG" >&2
+    exit 1
+fi
+
+remove_builder_containers() {
+    local cids
+    cids=$(docker ps -aq --filter "label=${BUILDER_LABEL}" 2>/dev/null)
+    [[ -n "$cids" ]] && docker rm -f $cids >/dev/null 2>&1
+    return 0
+}
+
+# Runs only while holding the lock, so staging files and orphaned builders from an earlier killed run are safe to remove.
+cleanup() {
+    remove_builder_containers
+    rm -rf "$WORKSPACE" "$WIN_EXE"
+    rm -f "${FILES_DIR}"/so-elastic-agent_*
+    rm -f "${INSTALLERS_DIR}"/.so-elastic-agent_*.tmp.* "${PUBLISH_DIR}"/.so-elastic-agent_*.tmp.*
+}
+
+on_signal() {
+    trap - INT TERM HUP
+    local pid
+    for pid in "${JOB_PIDS[@]}"; do kill -TERM -- "-$pid" "$pid" 2>/dev/null; done
+    remove_builder_containers
+    sleep 1
+    for pid in "${JOB_PIDS[@]}"; do kill -KILL -- "-$pid" "$pid" 2>/dev/null; done
+    wait 2>/dev/null || true
+    exit 1
+}
+
+# Registered after the lock is held so a run that times out on the lock never removes the active workspace.
+trap cleanup EXIT
+trap on_signal INT TERM HUP
+cleanup
+
 get_elastic_agent_vars
 
-# Check to see if we are already running
-NUM_RUNNING=$(pgrep -cf "/bin/bash /sbin/so-elastic-agent-gen-installers")
-[ "$NUM_RUNNING" -gt 1 ] && echo "$(date) - $NUM_RUNNING gen installers script processes running...exiting." >>$LOG && exit 0
-
-for i in {1..30}
-do
-   ENROLLMENTOKEN=$(elastic_fleet_active_enrollment_token "endpoints-initial")
-   TOKEN_RC=$?
-   if [ "$TOKEN_RC" -eq 2 ]; then
-     exit 1
-   fi
-   FLEETHOST=$(curl -K /opt/so/conf/elasticsearch/curl.config 'http://localhost:5601/api/fleet/fleet_server_hosts/grid-default' | jq -r  '.item.host_urls[]' | paste -sd ',')
-   if [[ -n "$FLEETHOST" ]] && [[ -n "$ENROLLMENTOKEN" ]]; then
-     break
-   fi
-   sleep 10
+for _ in {1..30}; do
+    ENROLLMENTOKEN=$(elastic_fleet_active_enrollment_token "endpoints-initial")
+    TOKEN_RC=$?
+    if [ "$TOKEN_RC" -eq 2 ]; then
+        exit 1
+    fi
+    FLEETHOST=$(curl -K /opt/so/conf/elasticsearch/curl.config 'http://localhost:5601/api/fleet/fleet_server_hosts/grid-default' | jq -r '.item.host_urls[]' | paste -sd ',')
+    if [[ -n "$FLEETHOST" ]] && [[ -n "$ENROLLMENTOKEN" ]]; then
+        break
+    fi
+    sleep 10
 done
 
 if [[ -z "$FLEETHOST" ]] || [[ -z "$ENROLLMENTOKEN" ]]; then
-  printf "\nFleet Host URL, Enrollment Token or Elastic Version empty - exiting..."
-  printf "\nFleet Host: $FLEETHOST, Enrollment Token: $ENROLLMENTOKEN\n"
-  exit 1
-fi
-
-OSARCH=( "linux-x86_64" "windows-x86_64" "darwin-x86_64" "darwin-aarch64" )
-
-printf  "\n### Creating a temp directory at /nsm/elastic-agent-workspace\n"
-rm -rf /nsm/elastic-agent-workspace
-mkdir -p /nsm/elastic-agent-workspace
-
-
-printf "\n### Extracting outer tarball and then each individual tarball/zip\n"
-tar -xf /nsm/elastic-fleet/artifacts/elastic-agent_SO-$ELASTIC_AGENT_TARBALL_VERSION.tar.gz -C /nsm/elastic-agent-workspace/
-unzip -q /nsm/elastic-agent-workspace/elastic-agent-*.zip -d /nsm/elastic-agent-workspace/
-for archive in /nsm/elastic-agent-workspace/*.tar.gz
-do
-  printf "\nExtracting $archive..."
-  tar xf "$archive" -C /nsm/elastic-agent-workspace/
-done 
-
-printf "\n### Stripping out unused components"
-find /nsm/elastic-agent-workspace/elastic-agent-*/data/elastic-agent-*/components -maxdepth 1 -regex '.*fleet.*\|.*packet.*\|.*apm.*\|.*heart.*\|.*cloud.*' -delete 
-
-printf "\n### Tarring everything up again"
-for OS in "${OSARCH[@]}"
-do 
-  printf "\nCreating tarball for $OS..."
-  rm -rf /nsm/elastic-agent-workspace/elastic-agent
-  mv /nsm/elastic-agent-workspace/elastic-agent-*-$OS /nsm/elastic-agent-workspace/elastic-agent
-  tar -czf /nsm/elastic-agent-workspace/$OS.tar.gz  -C /nsm/elastic-agent-workspace elastic-agent
-done 
-
-GOTARGETOS=( "linux" "windows" "darwin" "darwin/arm64" )
-printf "\n### Generating OS packages using the cleaned up tarballs"
-for GOOS in "${GOTARGETOS[@]}"; do
-    GOARCH="amd64"
-    if [[ $GOOS == 'darwin/arm64' ]]; then GOOS="darwin" && GOARCH="arm64"; fi
-    printf "\n\n### Generating $GOOS/$GOARCH Installer...\n"
-    if ! docker run -e CGO_ENABLED=0 -e GOOS=$GOOS -e GOARCH=$GOARCH \
-    --mount type=bind,source=/etc/pki/tls/certs/,target=/workspace/files/cert/ \
-    --mount type=bind,source=/nsm/elastic-agent-workspace/,target=/workspace/files/elastic-agent/ \
-    --mount type=bind,source=/opt/so/saltstack/local/salt/elasticfleet/files/,target=/output/ \
-    {{ GLOBALS.registry_host }}:5000/{{ GLOBALS.image_repo }}/so-elastic-agent-builder:{{ GLOBALS.so_version }} go build -ldflags "-X main.fleetHostURLsList=$FLEETHOST -X main.enrollmentToken=$ENROLLMENTOKEN"  -o /output/so-elastic-agent_${GOOS}_${GOARCH}; then
-        printf "\n### ERROR: Failed to generate $GOOS/$GOARCH installer. Exiting...\n"
-        exit 1
-    fi
-    printf "\n### $GOOS/$GOARCH Installer Generated...\n"
-done
-
-printf "\n\n### Generating MSI...\n"
-cp /opt/so/saltstack/local/salt/elasticfleet/files/so-elastic-agent_windows_amd64 /opt/so/saltstack/local/salt/elasticfleet/files/so-elastic-agent_windows_amd64.exe
-if ! docker run \
---mount type=bind,source=/opt/so/saltstack/local/salt/elasticfleet/files/,target=/output/ -w /output \
-{{ GLOBALS.registry_host }}:5000/{{ GLOBALS.image_repo }}/so-elastic-agent-builder:{{ GLOBALS.so_version }} wixl -o so-elastic-agent_windows_amd64_msi --arch x64 /workspace/so-elastic-agent.wxs; then
-    printf "\n### ERROR: Failed to generate MSI. Exiting...\n"
+    printf "\nFleet Host URL, Enrollment Token or Elastic Version empty - exiting..."
+    printf "\nFleet Host: %s, Enrollment Token: %s\n" "$FLEETHOST" "$ENROLLMENTOKEN"
     exit 1
 fi
-printf "\n### MSI Generated...\n"
 
-# Verify installers were created
-for GOOS in "${GOTARGETOS[@]}"; do
-    GOARCH="amd64"
-    if [[ $GOOS == 'darwin/arm64' ]]; then GOOS="darwin"; GOARCH="arm64"; fi
-    if [[ ! -f /opt/so/saltstack/local/salt/elasticfleet/files/so-elastic-agent_${GOOS}_${GOARCH} ]]; then
-        printf "\n### ERROR: Installer for %s/%s was not generated. Exiting...\n" "$GOOS" "$GOARCH"
-        exit 1
+extract_archive() {
+    case "$1" in
+        *.zip) unzip -oq "$1" -d "$WORKSPACE/" ;;
+        *) tar xf "$1" -C "$WORKSPACE/" ;;
+    esac
+}
+
+recompress_os_tarball() {
+    local os="$1"
+    local stage_dir="${WORKSPACE}/stage-${os}"
+    local out_tar="${WORKSPACE}/${os}.tar.gz"
+
+    if [[ ! -d "${stage_dir}/elastic-agent" ]]; then
+        mkdir -p "$stage_dir" || return
+        mv "${WORKSPACE}"/elastic-agent-*-"${os}" "${stage_dir}/elastic-agent" || return
     fi
-    # After verifying new installer was generated, move it to so_agent-installers directory
-    mv /opt/so/saltstack/local/salt/elasticfleet/files/so-elastic-agent_${GOOS}_${GOARCH} /opt/so/saltstack/local/salt/elasticfleet/files/so_agent-installers/
+    if command -v pigz >/dev/null 2>&1; then
+        tar -I pigz -cf "$out_tar" -C "$stage_dir" elastic-agent || return
+    else
+        tar -czf "$out_tar" -C "$stage_dir" elastic-agent || return
+    fi
+    rm -rf "$stage_dir"
+}
+
+build_os_installer() {
+    local goos="${1%/*}" goarch="amd64"
+    [[ "$1" == */* ]] && goarch="${1#*/}"
+    local out_bin="so-elastic-agent_${goos}_${goarch}"
+
+    rm -f "${FILES_DIR}/${out_bin}"
+    [[ "$goos" == "windows" ]] && rm -f "$WIN_EXE" "${FILES_DIR}/${out_bin}_msi"
+    docker run --rm --label "$BUILDER_LABEL" -e CGO_ENABLED=0 -e GOOS="$goos" -e GOARCH="$goarch" \
+        --mount type=bind,source=/etc/pki/tls/certs/,target=/workspace/files/cert/ \
+        --mount type=bind,source="${WORKSPACE}/",target=/workspace/files/elastic-agent/ \
+        --mount type=bind,source="${FILES_DIR}/",target=/output/ \
+        "$BUILDER_IMAGE" go build -ldflags "-X main.fleetHostURLsList=$FLEETHOST -X main.enrollmentToken=$ENROLLMENTOKEN" -o "/output/${out_bin}" || return
+
+    if [[ "$goos" == "windows" ]]; then
+        cp "${FILES_DIR}/${out_bin}" "$WIN_EXE" || return
+        docker run --rm --label "$BUILDER_LABEL" \
+            --mount type=bind,source="${FILES_DIR}/",target=/output/ -w /output \
+            "$BUILDER_IMAGE" wixl -o so-elastic-agent_windows_amd64_msi --arch x64 /workspace/so-elastic-agent.wxs || return
+    fi
+}
+
+run_stage() {
+    local fn="$1" n i rc
+    shift
+    local items=("$@") batch failed
+
+    while (( ${#items[@]} > 0 )); do
+        n=$(( PARALLEL_MODE ? MAX_JOBS : 1 ))
+        batch=("${items[@]:0:$n}")
+        items=("${items[@]:$n}")
+        failed=()
+        JOB_PIDS=()
+        for i in "${!batch[@]}"; do
+            printf "\n### Starting: %s %s\n" "$fn" "${batch[$i]}"
+            # Give each worker its own process group so on_signal can terminate the whole job tree.
+            set -m
+            (
+                # Workers must not hold the lock FD, or an orphaned builder would block the next run.
+                exec 9>&-
+                "$fn" "${batch[$i]}" </dev/null >"${WORKSPACE}/.logs/${BASHPID}.log" 2>&1
+            ) &
+            JOB_PIDS+=("$!")
+            set +m
+        done
+        for i in "${!batch[@]}"; do
+            wait "${JOB_PIDS[$i]}"
+            rc=$?
+            cat "${WORKSPACE}/.logs/${JOB_PIDS[$i]}.log" 2>/dev/null
+            if (( rc != 0 )); then
+                printf "\n### ERROR: %s %s failed (exit %d).\n" "$fn" "${batch[$i]}" "$rc"
+                failed+=("${batch[$i]}")
+            fi
+        done
+        JOB_PIDS=()
+
+        (( ${#failed[@]} == 0 )) && continue
+        (( PARALLEL_MODE )) || return 1
+        remove_builder_containers
+        printf "\n%s - WARNING: Parallel run failed; retrying failed item(s) and continuing one at a time.\n" "$(date)" | tee -a "$LOG" >&2
+        PARALLEL_MODE=0
+        items=("${failed[@]}" "${items[@]}")
+    done
+}
+
+publish_installers() {
+    local dir artifact tmp rc=0
+
+    mkdir -p "$INSTALLERS_DIR" "$PUBLISH_DIR" || return
+    # Copy to /nsm first, then rename within the root filesystem so it never holds a second installer set.
+    for artifact in "${EXPECTED_ARTIFACTS[@]}"; do
+        tmp="${PUBLISH_DIR}/.${artifact}.tmp.$$"
+        { cp "${FILES_DIR}/${artifact}" "$tmp" && chmod 644 "$tmp"; } || return
+    done
+    for artifact in "${EXPECTED_ARTIFACTS[@]}"; do
+        mv -f "${FILES_DIR}/${artifact}" "${INSTALLERS_DIR}/.${artifact}.tmp.$$" || return
+    done
+
+    trap '' INT TERM HUP
+    for dir in "$INSTALLERS_DIR" "$PUBLISH_DIR"; do
+        for artifact in "${EXPECTED_ARTIFACTS[@]}"; do
+            mv -f "${dir}/.${artifact}.tmp.$$" "${dir}/${artifact}" || { rc=1; break 2; }
+        done
+    done
+    trap on_signal INT TERM HUP
+    return "$rc"
+}
+
+die() {
+    printf "\n### ERROR: %s Exiting...\n" "$1"
+    exit 1
+}
+
+OUTER_TARBALL="/nsm/elastic-fleet/artifacts/elastic-agent_SO-${ELASTIC_AGENT_TARBALL_VERSION}.tar.gz"
+mkdir -p "${WORKSPACE}/.logs"
+
+printf "\n### Extracting outer tarball %s\n" "$OUTER_TARBALL"
+tar -xf "$OUTER_TARBALL" -C "$WORKSPACE/" || die "Failed to extract outer tarball $OUTER_TARBALL."
+shopt -s nullglob
+INNER_ARCHIVES=("$WORKSPACE"/elastic-agent-*.zip "$WORKSPACE"/*.tar.gz)
+shopt -u nullglob
+(( ${#INNER_ARCHIVES[@]} > 0 )) || die "No inner OS archives found in $WORKSPACE."
+
+printf "\n### Extracting inner OS archives\n"
+run_stage extract_archive "${INNER_ARCHIVES[@]}" || die "Failed to extract inner OS archives."
+
+printf "\n### Stripping out unused components\n"
+find "$WORKSPACE"/elastic-agent-*/data/elastic-agent-*/components -maxdepth 1 -regex '.*fleet.*\|.*packet.*\|.*apm.*\|.*heart.*\|.*cloud.*' -delete
+
+printf "\n### Tarring everything up again\n"
+run_stage recompress_os_tarball "${OSARCH[@]}" || die "Failed to recompress OS tarballs."
+
+printf "\n### Generating OS packages using the cleaned up tarballs\n"
+run_stage build_os_installer "${GOTARGETOS[@]}" || die "Failed to generate installers."
+
+for artifact in "${EXPECTED_ARTIFACTS[@]}"; do
+    [[ -s "${FILES_DIR}/${artifact}" ]] || die "Installer $artifact was not generated or is empty."
 done
 
-# Verify MSI installer
-if [[ ! -f /opt/so/saltstack/local/salt/elasticfleet/files/so-elastic-agent_windows_amd64_msi ]]; then
-    printf "\n### ERROR: Installer MSI was not generated. Exiting...\n"
-    exit 1
-else
-    # After verifying new installer MSI was generated, move it to so_agent-installers directory
-    mv /opt/so/saltstack/local/salt/elasticfleet/files/so-elastic-agent_windows_amd64_msi /opt/so/saltstack/local/salt/elasticfleet/files/so_agent-installers/
-fi
+printf "\n### Cleaning up temp files\n"
+rm -rf "$WORKSPACE" "$WIN_EXE"
 
-printf "\n### Cleaning up temp files \n"
-rm -rf /nsm/elastic-agent-workspace
-rm -rf /opt/so/saltstack/local/salt/elasticfleet/files/so-elastic-agent_windows_amd64.exe
+printf "\n### Publishing installers to %s and %s\n" "$INSTALLERS_DIR" "$PUBLISH_DIR"
+publish_installers || die "Failed to publish installers."
 
-printf "\n### Copying so_agent-installers to /nsm/elastic-fleet/ for nginx.\n"
-\cp -vr /opt/so/saltstack/local/salt/elasticfleet/files/so_agent-installers/ /nsm/elastic-fleet/
-chmod 644 /nsm/elastic-fleet/so_agent-installers/*
-
-# if we got here all installers have been generated successfully
 exit 0
+{% endraw %}

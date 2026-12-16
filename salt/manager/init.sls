@@ -68,6 +68,10 @@ install_createrepo:
   pkg.installed:
     - name: createrepo_c
 
+install_pigz:
+  pkg.installed:
+    - name: pigz
+
 repo_conf_dir:
   file.directory:
     - name: /opt/so/conf/reposync
