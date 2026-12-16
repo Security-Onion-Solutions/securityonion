@@ -208,6 +208,12 @@ so-pipelines-reload:
       - file: esyml
       - file: so-elasticsearch-pipelines-script
 
+so-elasticsearch-ilm-policy-reload:
+  file.absent:
+    - name: /opt/so/state/esilm.txt
+    - onchanges:
+      - file: so-elasticsearch-ilm-policy-load-script
+
 auth_users:
   file.managed:
     - name: /opt/so/conf/elasticsearch/users.tmp
