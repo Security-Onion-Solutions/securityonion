@@ -9,6 +9,7 @@
 {% from 'manager/map.jinja' import MANAGERMERGED %}
 {% from 'telegraf/map.jinja' import TELEGRAFMERGED %}
 {% from 'elastalert/map.jinja' import ELASTALERTMERGED %}
+{% from 'elasticfleet/map.jinja' import ELASTICFLEETMERGED %}
 {%- set PG_ENTRY = salt['pillar.get']('telegraf:postgres_creds:' ~ grains.id, {}) %}
 {%- set PG_USER = PG_ENTRY.get('user', '') %}
 {%- set PG_PASS = PG_ENTRY.get('pass', '') %}
@@ -134,6 +135,7 @@
         'postgresmetrics': {
           'database': 'so_telegraf',
           'host': GLOBALS.manager_ip,
+          'managerIngestEnabled': ELASTICFLEETMERGED.enable_manager_output,
           'password': PG_PASS,
           'port': 5432,
           'sslMode': 'require',
