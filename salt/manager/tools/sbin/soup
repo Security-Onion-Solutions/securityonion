@@ -1318,7 +1318,7 @@ influxdb_pillar_parses() {
 # 3.x also renders without these overrides, so they are cleared before the new code is copied in.
 remove_influxdb_overrides() {
   local pillar_dir=/opt/so/saltstack/local/pillar
-  local pillar_file tools tools_file
+  local pillar_file tools tools_file roles roles_file
 
   for pillar_file in "$pillar_dir"/{firewall,soc,docker,logrotate,telegraf}/{soc,adv}_*.sls "$pillar_dir"/minions/*.sls; do
     grep -qs influx "$pillar_file" || continue
@@ -1326,7 +1326,28 @@ remove_influxdb_overrides() {
     echo "Removing InfluxDB settings from $pillar_file."
     if so-yaml.py get "$pillar_file" firewall >/dev/null 2>&1; then
       so-yaml.py remove "$pillar_file" firewall.portgroups.influxdb
-      so-yaml.py purgelistitem "$pillar_file" firewall.role influxdb
+      # A customized portgroups list replaces the default one, so it must gain postgres to keep metrics access.
+      if roles=$(so-yaml.py get "$pillar_file" firewall.role 2>/dev/null); then
+        roles_file=$(mktemp)
+        python3 -c '
+import sys, yaml
+def swap(node):
+    if isinstance(node, dict):
+        for value in node.values():
+            swap(value)
+    elif isinstance(node, list):
+        if "influxdb" in node:
+            node[:] = [item for item in node if item != "influxdb"]
+            if "postgres" not in node:
+                node.append("postgres")
+        for value in node:
+            swap(value)
+roles = yaml.safe_load(sys.stdin) or {}
+swap(roles)
+print(yaml.safe_dump(roles))' <<< "$roles" > "$roles_file"
+        so-yaml.py replace "$pillar_file" firewall.role "file:$roles_file"
+        rm -f "$roles_file"
+      fi
     fi
     if so-yaml.py get "$pillar_file" soc >/dev/null 2>&1; then
       so-yaml.py remove "$pillar_file" soc.config.server.modules.influxdb
