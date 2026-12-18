@@ -656,21 +656,6 @@ set_version() {
 	fi
 }
 
-so_telegraf_output() {
-	local defaultsfile="${DEFAULT_SALT_DIR}/salt/telegraf/defaults.yaml"
-	local output
-
-	output=$(lookup_pillar output telegraf) || return 1
-	if [ -z "$output" ]; then
-		if [ ! -f "$defaultsfile" ]; then
-			echo "Could not find $defaultsfile" >&2
-			return 1
-		fi
-		output=$(grep -E "^  output: " "$defaultsfile" | awk -F: '{print $2}' | tr -d '[:space:]')
-	fi
-	echo "${output^^}"
-}
-
 so_telegraf_pg_check() {
 	local app="$1"
 	local databases role_ok
@@ -684,7 +669,7 @@ so_telegraf_pg_check() {
 		return 1
 	fi
 	if ! echo "$databases" | cut -d\| -f1 | grep -qw so_telegraf; then
-		echo "Database so_telegraf not found. Is telegraf.output set to POSTGRES or BOTH?" >&2
+		echo "Database so_telegraf not found." >&2
 		return 1
 	fi
 	if ! role_ok=$(docker exec so-postgres psql -U postgres -tAc "SELECT rolcanlogin AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls) FROM pg_roles WHERE rolname = 'so_maint_telegraf'" 2>/dev/null); then

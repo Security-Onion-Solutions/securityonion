@@ -889,7 +889,6 @@ create_manager_pillars() {
 	hydra_pillar
 	soc_pillar
 	idh_pillar
-	influxdb_pillar
 	postgres_pillar
 	logrotate_pillar
 	patch_pillar
@@ -1146,8 +1145,6 @@ generate_ca() {
 
 generate_passwords(){
   title "Generate Random Passwords"
-  INFLUXPASS=$(get_random_value)
-  INFLUXTOKEN=$(head -c 64 /dev/urandom | base64 --wrap=0)
   SENSORONIKEY=$(get_random_value)
   KRATOSKEY=$(get_random_value)
   HYDRAKEY=$(get_random_value)
@@ -1403,7 +1400,6 @@ create_global() {
 	# Continue adding other details	
 	echo "  imagerepo: '$IMAGEREPO'" >> $global_pillar_file
 	echo "  repo_host: '$HOSTNAME'" >> $global_pillar_file
-	echo "  influxdb_host: '$HOSTNAME'" >> $global_pillar_file
 	echo "  registry_host: '$HOSTNAME'" >> $global_pillar_file
 	echo "  endgamehost: '$ENDGAMEHOST'" >> $global_pillar_file
 
@@ -1460,15 +1456,6 @@ redis_pillar() {
 		"    requirepass: '$REDISPASS'" > $redis_pillar_file
 }
 
-influxdb_pillar() {
-	title "Create the influxdb pillar file"
-	touch $adv_influxdb_pillar_file
-	touch $influxdb_pillar_file
-	printf '%s\n'\
-		"influxdb:"\
-		"  token: $INFLUXTOKEN" > $local_salt_dir/pillar/influxdb/token.sls
-}
-
 postgres_pillar() {
 	title "Create the postgres pillar file"
 	touch $adv_postgres_pillar_file
@@ -1484,7 +1471,7 @@ make_some_dirs() {
 	mkdir -p $local_salt_dir/salt/firewall/portgroups
 	mkdir -p $local_salt_dir/salt/firewall/ports
 
-	for THEDIR in bpf elasticsearch ntp firewall redis backup influxdb postgres strelka sensoroni soc docker zeek suricata nginx telegraf logstash soc manager kratos hydra idh elastalert stig global salt kafka versionlock hypervisor vm; do
+	for THEDIR in bpf elasticsearch ntp firewall redis backup postgres strelka sensoroni soc docker zeek suricata nginx telegraf logstash soc manager kratos hydra idh elastalert stig global salt kafka versionlock hypervisor vm; do
 	mkdir -p $local_salt_dir/pillar/$THEDIR
 	touch $local_salt_dir/pillar/$THEDIR/adv_$THEDIR.sls
 	touch $local_salt_dir/pillar/$THEDIR/soc_$THEDIR.sls
@@ -1745,7 +1732,6 @@ reinstall_init() {
 		backup_dir /nsm/mysql "$date_string"
 		backup_dir /nsm/kratos "$date_string"
 		backup_dir /nsm/hydra "$date_string"
-		backup_dir /nsm/influxdb "$date_string"
 
 	} 2>&1 | tee -a "$setup_log"
 
@@ -2021,7 +2007,6 @@ secrets_pillar(){
 	printf '%s\n'\
 		"secrets:"\
 		"  import_pass: $IMPORTPASS"\
-		"  influx_pass: $INFLUXPASS"\
 		"  postgres_pass: $POSTGRESPASS" > $local_salt_dir/pillar/secrets.sls
   fi
 }

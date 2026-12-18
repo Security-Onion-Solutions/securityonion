@@ -6,15 +6,12 @@
 {% from 'allowed_states.map.jinja' import allowed_states %}
 {% if sls.split('.')[0] in allowed_states %}
 {%   from 'vars/globals.map.jinja' import GLOBALS %}
-{%   from 'telegraf/map.jinja' import TELEGRAFMERGED %}
+{%   from 'postgres/map.jinja' import PGMERGED %}
 
 {# postgres.enabled declares the so-postgres container and postgres_wait_ready
    that the requires below reference. Salt de-duplicates the circular include. #}
 include:
   - postgres.enabled
-
-{% set TG_OUT = TELEGRAFMERGED.output | upper %}
-{% if TG_OUT in ['POSTGRES', 'BOTH'] %}
 
 # Ensure the shared Telegraf database exists. init-db.sh only runs on a
 # fresh data dir, so hosts upgraded onto an existing /nsm/postgres volume
@@ -37,11 +34,11 @@ postgres_telegraf_group_role:
       - cmd: postgres_create_telegraf_db
       - file: postgres_sbin
 
-{%   set creds = salt['pillar.get']('telegraf:postgres_creds', {}) %}
-{%   for mid, entry in creds.items() %}
-{%     if entry.get('user') and entry.get('pass') %}
-{%       set u = entry.user %}
-{%       set p = entry.pass %}
+{% set creds = salt['pillar.get']('telegraf:postgres_creds', {}) %}
+{% for mid, entry in creds.items() %}
+{%   if entry.get('user') and entry.get('pass') %}
+{%     set u = entry.user %}
+{%     set p = entry.pass %}
 
 postgres_telegraf_role_{{ u }}:
   cmd.run:
@@ -54,13 +51,13 @@ postgres_telegraf_role_{{ u }}:
       - file: postgres_sbin
       - cmd: postgres_telegraf_group_role
 
-{%     endif %}
-{%   endfor %}
+{%   endif %}
+{% endfor %}
 
 # Reconcile partman retention from pillar. Runs after role/schema setup so
 # any partitioned parents Telegraf has already created get their retention
 # refreshed whenever postgres.telegraf.retention_days changes.
-{%   set retention = salt['pillar.get']('postgres:telegraf:retention_days', 14) | int %}
+{% set retention = PGMERGED.telegraf.retention_days | int %}
 postgres_telegraf_retention_reconcile:
   cmd.run:
     - name: /usr/sbin/so-telegraf-postgres retention
@@ -69,8 +66,6 @@ postgres_telegraf_retention_reconcile:
     - require:
       - cmd: postgres_telegraf_group_role
       - file: postgres_sbin
-
-{% endif %}
 
 {% else %}
 

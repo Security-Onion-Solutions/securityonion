@@ -3,14 +3,6 @@
 # https://securityonion.net/license; you may not use this file except in compliance with the
 # Elastic License 2.0.
 
-influxdb_key:
-  file.absent:
-    - name: /etc/pki/influxdb.key
-
-influxdb_crt:
-  file.absent:
-    - name: /etc/pki/influxdb.crt
-
 telegraf_key:
   file.absent:
     - name: /etc/pki/telegraf.key

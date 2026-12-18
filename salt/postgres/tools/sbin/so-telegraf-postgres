@@ -16,6 +16,8 @@ set -e
 #                so_maint_telegraf.
 #   check        Report partition health, as so_maint_telegraf. Non-zero if any
 #                parent is unhealthy.
+#   drop_influxsize  Remove the retired influxsize metric tables and their
+#                partman registration.
 #
 # A default partition holding rows for a day blocks creating that day's child,
 # so maintenance drains defaults before calling partman. Use so-telegraf-repair
@@ -381,6 +383,23 @@ CALL so_admin.telegraf_maintenance();
 \else
 \echo 'so_admin.telegraf_maintenance() is missing; run so-telegraf-postgres group_role first.'
 \endif
+EOSQL
+    ;;
+
+  drop_influxsize)
+    docker exec -i so-postgres psql -v ON_ERROR_STOP=1 -v lock_timeout="$LOCK_TIMEOUT" \
+      -U postgres -d so_telegraf <<'EOSQL'
+SELECT CASE WHEN to_regclass('partman.part_config') IS NOT NULL
+            THEN 'true' ELSE 'false' END AS has_partman \gset
+BEGIN;
+SET LOCAL lock_timeout = :'lock_timeout';
+\if :has_partman
+DELETE FROM partman.part_config WHERE parent_table = 'telegraf.influxsize';
+\endif
+DROP TABLE IF EXISTS telegraf.influxsize;
+DROP TABLE IF EXISTS telegraf.influxsize_tag;
+DROP TABLE IF EXISTS partman.template_telegraf_influxsize;
+COMMIT;
 EOSQL
     ;;
 
