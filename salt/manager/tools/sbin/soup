@@ -1326,26 +1326,39 @@ remove_influxdb_overrides() {
     echo "Removing InfluxDB settings from $pillar_file."
     if so-yaml.py get "$pillar_file" firewall >/dev/null 2>&1; then
       so-yaml.py remove "$pillar_file" firewall.portgroups.influxdb
-      # A customized portgroups list replaces the default one, so it must gain postgres to keep metrics access.
+      # A customized portgroups list replaces the default one, so node hostgroups must gain postgres to keep metrics access.
       if roles=$(so-yaml.py get "$pillar_file" firewall.role 2>/dev/null); then
         roles_file=$(mktemp)
-        python3 -c '
+        if changes=$(python3 -c '
 import sys, yaml
-def swap(node):
-    if isinstance(node, dict):
-        for value in node.values():
-            swap(value)
-    elif isinstance(node, list):
-        if "influxdb" in node:
-            node[:] = [item for item in node if item != "influxdb"]
-            if "postgres" not in node:
-                node.append("postgres")
-        for value in node:
-            swap(value)
+# Matches the hostgroups granted postgres in salt/firewall/defaults.yaml.
+POSTGRES_HOSTGROUPS = {"eval", "manager", "managerhype", "managersearch", "standalone", "fleet", "idh",
+                       "sensor", "searchnode", "heavynode", "receiver", "desktop", "hypervisor"}
 roles = yaml.safe_load(sys.stdin) or {}
-swap(roles)
-print(yaml.safe_dump(roles))' <<< "$roles" > "$roles_file"
-        so-yaml.py replace "$pillar_file" firewall.role "file:$roles_file"
+for role, role_config in roles.items():
+    for chain, chain_config in ((role_config or {}).get("chain") or {}).items():
+        for hostgroup, hostgroup_config in ((chain_config or {}).get("hostgroups") or {}).items():
+            portgroups = (hostgroup_config or {}).get("portgroups")
+            if not isinstance(portgroups, list) or "influxdb" not in portgroups:
+                continue
+            portgroups[:] = [item for item in portgroups if item != "influxdb"]
+            change = f"removed influxdb from firewall.role.{role}.chain.{chain}.hostgroups.{hostgroup}.portgroups"
+            if chain == "DOCKER-USER" and hostgroup in POSTGRES_HOSTGROUPS and "postgres" not in portgroups:
+                portgroups.append("postgres")
+                change += " and added postgres"
+            print(change)
+with open(sys.argv[1], "w") as roles_out:
+    yaml.safe_dump(roles, roles_out)' "$roles_file" <<< "$roles") && [[ -s "$roles_file" ]]; then
+          so-yaml.py replace "$pillar_file" firewall.role "file:$roles_file"
+          while IFS= read -r change; do
+            [[ -n "$change" ]] || continue
+            echo "In $pillar_file, $change."
+            FINAL_MESSAGE_QUEUE+=("NOTE: In $pillar_file, $change.")
+          done <<< "$changes"
+        else
+          echo "WARNING: Unable to update firewall roles in $pillar_file." >&2
+          FINAL_MESSAGE_QUEUE+=("WARNING: Unable to update firewall roles in $pillar_file; remove influxdb from its portgroup lists manually.")
+        fi
         rm -f "$roles_file"
       fi
     fi
@@ -1479,6 +1492,9 @@ post_to_4.0.0() {
       FINAL_MESSAGE_QUEUE+=("WARNING: /opt/so/saltstack/local/$override overrides the default and still references removed InfluxDB settings. Update or remove it.")
     fi
   done
+  while IFS= read -r override; do
+    FINAL_MESSAGE_QUEUE+=("WARNING: $override overrides the default SOC Salt files and still mentions InfluxDB. Remove the influxdb module and tool from it.")
+  done < <(grep -rli influx /opt/so/saltstack/local/salt/soc/ 2>/dev/null)
 
   set_postversion 4.0.0
 }
@@ -2684,6 +2700,7 @@ while getopts ":b:f:iy" opt; do
     ;;
     \? )
       echo "Usage: soup [-b] [-i] [-y] [-f <iso location>]"
+      echo "  -i  Accept removing InfluxDB and its data when upgrading to 4.0 with -y."
       exit 1
     ;;
     : )

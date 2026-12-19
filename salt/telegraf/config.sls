@@ -186,7 +186,6 @@ tgrafconf:
 {% endif %}
 
 # this file will be read by telegraf to send node details (management interface, monitor interface, etc)
-# into influx
 node_config:
   file.managed:
     - name: /opt/so/conf/telegraf/node_config.json
