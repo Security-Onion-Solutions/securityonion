@@ -529,6 +529,7 @@ preupgrade_changes() {
     [[ "$INSTALLEDVERSION" == "3.2.0" ]] && up_to_3.3.0
     [[ "$INSTALLEDVERSION" == "3.3.0" ]] && up_to_3.4.0
     [[ "$INSTALLEDVERSION" == "3.4.0" ]] && up_to_3.5.0
+    [[ "$INSTALLEDVERSION" == "3.5.0" ]] && up_to_4.0.0
     true
 }
 
@@ -549,6 +550,7 @@ postupgrade_changes() {
     [[ "$POSTVERSION" == "3.2.0" ]] && post_to_3.3.0
     [[ "$POSTVERSION" == "3.3.0" ]] && post_to_3.4.0
     [[ "$POSTVERSION" == "3.4.0" ]] && post_to_3.5.0
+    [[ "$POSTVERSION" == "3.5.0" ]] && post_to_4.0.0
     # All applicable post-upgrade steps completed; clear the resume marker.
     rm -f "$POSTVERSION_FILE"
     true
@@ -894,6 +896,22 @@ up_to_3.1.0() {
   INSTALLEDVERSION=3.1.0
 }
 
+# up_to_4.0.0 also runs this so the creds exist before the first 4.0 highstate.
+# That runs before the new code is copied in, when a 3.0.0 grid has no so-telegraf-cred yet.
+ensure_telegraf_creds() {
+  local creds=/opt/so/saltstack/local/pillar/telegraf/creds.sls
+  local cred_tool=/usr/sbin/so-telegraf-cred
+  local mid
+  [[ -x "$cred_tool" ]] || cred_tool=$UPDATE_DIR/salt/manager/tools/sbin/so-telegraf-cred
+
+  echo "Reconciling Telegraf Postgres creds for accepted minions."
+  for mid in $(salt-key --out=json --list=accepted 2>/dev/null | jq -r '.minions[]?' 2>/dev/null); do
+    [[ -n "$mid" ]] || continue
+    so-yaml.py get -r "$creds" "telegraf.postgres_creds.${mid}.user" >/dev/null 2>&1 && continue
+    bash "$cred_tool" add "$mid" || echo "  warning: so-telegraf-cred add $mid failed" >&2
+  done
+}
+
 post_to_3.1.0() {
   /usr/sbin/so-kibana-space-defaults
   # ensure manager has new version of socloud.conf
@@ -901,16 +919,9 @@ post_to_3.1.0() {
     salt-call state.apply salt.cloud.config concurrent=True
   fi
 
-  # Backfill the Telegraf creds pillar for every accepted minion. so-telegraf-cred
-  # add is idempotent — it no-ops when an entry already exists — so this is safe
-  # to run on every soup. The subsequent state.apply creates/updates the matching
-  # Postgres roles from the reconciled pillar.
-  echo "Reconciling Telegraf Postgres creds for accepted minions."
-  for mid in $(salt-key --out=json --list=accepted 2>/dev/null | jq -r '.minions[]?' 2>/dev/null); do
-    [[ -n "$mid" ]] || continue
-    /usr/sbin/so-telegraf-cred add "$mid" || echo "  warning: so-telegraf-cred add $mid failed" >&2
-  done
-  # Run through the master (not --local) so state compilation uses the
+  ensure_telegraf_creds
+  # The state.apply below creates/updates the matching Postgres roles from the
+  # reconciled pillar. Run through the master (not --local) so state compilation uses the
   # master's configured file_roots; the manager's /etc/salt/minion has no
   # file_roots of its own and --local would fail with "No matching sls found".
   salt-call state.apply postgres.telegraf_users queue=True || true
@@ -1288,6 +1299,206 @@ post_to_3.5.0() {
   set_postversion 3.5.0
 }
 ### 3.5.0 End ###
+
+### 4.0.0 Scripts ###
+up_to_4.0.0() {
+  remove_influxdb_overrides
+  ensure_telegraf_creds
+
+  INSTALLEDVERSION=4.0.0
+}
+
+influxdb_pillar_parses() {
+  python3 -c 'import sys, yaml; yaml.safe_load(open(sys.argv[1]))' "$1" >/dev/null 2>&1 && return 0
+  echo "WARNING: Unable to parse $1; its InfluxDB settings were not removed." >&2
+  FINAL_MESSAGE_QUEUE+=("WARNING: Unable to parse $1, so its InfluxDB settings were not removed. Fix the file, then remove them manually.")
+  return 1
+}
+
+# 3.x also renders without these overrides, so they are cleared before the new code is copied in.
+remove_influxdb_overrides() {
+  local pillar_dir=/opt/so/saltstack/local/pillar
+  local pillar_file tools tools_file roles roles_file
+
+  for pillar_file in "$pillar_dir"/{firewall,soc,docker,logrotate,telegraf}/{soc,adv}_*.sls "$pillar_dir"/minions/*.sls; do
+    grep -qs influx "$pillar_file" || continue
+    influxdb_pillar_parses "$pillar_file" || continue
+    echo "Removing InfluxDB settings from $pillar_file."
+    if so-yaml.py get "$pillar_file" firewall >/dev/null 2>&1; then
+      so-yaml.py remove "$pillar_file" firewall.portgroups.influxdb
+      # A customized portgroups list replaces the default one, so node hostgroups must gain postgres to keep metrics access.
+      if roles=$(so-yaml.py get "$pillar_file" firewall.role 2>/dev/null); then
+        roles_file=$(mktemp)
+        if changes=$(python3 -c '
+import sys, yaml
+# Matches the hostgroups granted postgres in salt/firewall/defaults.yaml.
+POSTGRES_HOSTGROUPS = {"eval", "manager", "managerhype", "managersearch", "standalone", "fleet", "idh",
+                       "sensor", "searchnode", "heavynode", "receiver", "desktop", "hypervisor"}
+roles = yaml.safe_load(sys.stdin) or {}
+for role, role_config in roles.items():
+    for chain, chain_config in ((role_config or {}).get("chain") or {}).items():
+        for hostgroup, hostgroup_config in ((chain_config or {}).get("hostgroups") or {}).items():
+            portgroups = (hostgroup_config or {}).get("portgroups")
+            if not isinstance(portgroups, list) or "influxdb" not in portgroups:
+                continue
+            portgroups[:] = [item for item in portgroups if item != "influxdb"]
+            change = f"removed influxdb from firewall.role.{role}.chain.{chain}.hostgroups.{hostgroup}.portgroups"
+            if chain == "DOCKER-USER" and hostgroup in POSTGRES_HOSTGROUPS and "postgres" not in portgroups:
+                portgroups.append("postgres")
+                change += " and added postgres"
+            print(change)
+with open(sys.argv[1], "w") as roles_out:
+    yaml.safe_dump(roles, roles_out)' "$roles_file" <<< "$roles") && [[ -s "$roles_file" ]]; then
+          so-yaml.py replace "$pillar_file" firewall.role "file:$roles_file"
+          while IFS= read -r change; do
+            [[ -n "$change" ]] || continue
+            echo "In $pillar_file, $change."
+            FINAL_MESSAGE_QUEUE+=("NOTE: In $pillar_file, $change.")
+          done <<< "$changes"
+        else
+          echo "WARNING: Unable to update firewall roles in $pillar_file." >&2
+          FINAL_MESSAGE_QUEUE+=("WARNING: Unable to update firewall roles in $pillar_file; remove influxdb from its portgroup lists manually.")
+        fi
+        rm -f "$roles_file"
+      fi
+    fi
+    if so-yaml.py get "$pillar_file" soc >/dev/null 2>&1; then
+      so-yaml.py remove "$pillar_file" soc.config.server.modules.influxdb
+      if tools=$(so-yaml.py get "$pillar_file" soc.config.server.client.tools 2>/dev/null); then
+        tools_file=$(mktemp)
+        python3 -c 'import sys, yaml; tools = yaml.safe_load(sys.stdin) or []; print(yaml.safe_dump([t for t in tools if not (isinstance(t, dict) and t.get("name") == "toolInfluxDb")]))' <<< "$tools" > "$tools_file"
+        so-yaml.py replace "$pillar_file" soc.config.server.client.tools "file:$tools_file"
+        rm -f "$tools_file"
+      fi
+    fi
+    if so-yaml.py get "$pillar_file" docker >/dev/null 2>&1; then
+      so-yaml.py remove "$pillar_file" docker.containers.so-influxdb
+    fi
+    if so-yaml.py get "$pillar_file" logrotate >/dev/null 2>&1; then
+      so-yaml.py remove "$pillar_file" "logrotate.config./opt/so/log/influxdb/*_x_log"
+    fi
+    if so-yaml.py get "$pillar_file" telegraf >/dev/null 2>&1; then
+      so-yaml.py purgelistitem "$pillar_file" telegraf.scripts influxdbsize.sh
+    fi
+  done
+}
+
+check_influxdb_consent() {
+  [[ "$INSTALLEDVERSION" =~ ^(2\.4\.|3\.) ]] || return 0
+  if ! docker container inspect so-influxdb >/dev/null 2>&1 && [[ -z "$(ls -A /nsm/influxdb 2>/dev/null)" ]]; then
+    return 0
+  fi
+
+  echo ""
+  echo "Security Onion $NEWVERSION removes InfluxDB; grid metrics are stored only in Postgres."
+  echo "This upgrade deletes the so-influxdb container and all InfluxDB data in /nsm/influxdb,"
+  echo "including its metrics history, dashboards and checks. The data is not copied to Postgres."
+  echo ""
+
+  if [[ -z $UNATTENDED ]]; then
+    local answer
+    read -rp "Delete InfluxDB and its data, and continue the upgrade? (y/N) " answer
+    if [[ "$answer" =~ ^[yY]$ ]]; then
+      export SOUP_INFLUXDB_ACCEPTED=true
+    else
+      echo "Upgrade cancelled. No data was removed."
+      exit 0
+    fi
+  elif [[ "$SOUP_INFLUXDB_ACCEPTED" != "true" ]]; then
+    echo "An unattended upgrade must accept removing InfluxDB and its data. To accept it,"
+    echo "rerun your original soup command with -i added."
+    ERR_HANDLED=true
+    exit 1
+  fi
+}
+
+remove_influxdb() {
+  local image cron status_conf=/opt/so/conf/so-status/so-status.conf
+
+  echo "Removing InfluxDB."
+  if docker container inspect so-influxdb >/dev/null 2>&1; then
+    docker rm -f so-influxdb >> $SOUP_LOG 2>&1
+  fi
+  for image in $(docker images --format '{{.Repository}}:{{.Tag}}' | awk '/\/so-influxdb:/'); do
+    docker rmi "$image" >> $SOUP_LOG 2>&1 || true
+  done
+
+  if cron=$(crontab -u root -l 2>/dev/null) && grep -q influxdb_size <<< "$cron"; then
+    grep -v influxdb_size <<< "$cron" | crontab -u root -
+  fi
+  if [[ -f "$status_conf" ]]; then
+    sed -i '/^#*so-influxdb$/d' "$status_conf"
+  fi
+
+  rm -rf /nsm/influxdb /opt/so/conf/influxdb /opt/so/log/influxdb \
+    /opt/so/conf/telegraf/scripts/influxdbsize.sh \
+    /opt/so/saltstack/local/pillar/influxdb /opt/so/saltstack/local/salt/influxdb \
+    /etc/pki/influxdb.key /etc/pki/influxdb.crt \
+    /opt/so/log/telegraf/influxdb_size.log /opt/so/log/telegraf/influxdb_size.log.tmp
+  rm -f /usr/sbin/so-influxdb-*
+}
+
+remove_influxdb_pillar() {
+  local pillar_dir=/opt/so/saltstack/local/pillar
+  local pillar_file
+
+  for pillar_file in "$pillar_dir"/telegraf/{soc,adv}_telegraf.sls; do
+    grep -qs output "$pillar_file" || continue
+    influxdb_pillar_parses "$pillar_file" || continue
+    so-yaml.py remove "$pillar_file" telegraf.output
+  done
+  if grep -qs influxdb_host "$pillar_dir/global/soc_global.sls" && influxdb_pillar_parses "$pillar_dir/global/soc_global.sls"; then
+    so-yaml.py remove "$pillar_dir/global/soc_global.sls" global.influxdb_host
+  fi
+  if grep -qs influx_pass "$pillar_dir/secrets.sls" && influxdb_pillar_parses "$pillar_dir/secrets.sls"; then
+    so-yaml.py remove "$pillar_dir/secrets.sls" secrets.influx_pass
+  fi
+  for pillar_file in "$pillar_dir"/minions/*.sls; do
+    grep -qs '^influxdb:' "$pillar_file" || continue
+    influxdb_pillar_parses "$pillar_file" || continue
+    so-yaml.py remove "$pillar_file" influxdb
+  done
+}
+
+influxdb_short_term_duration() {
+  local pillar_file duration value
+  for pillar_file in /opt/so/saltstack/local/pillar/influxdb/{soc,adv}_influxdb.sls; do
+    value=$(so-yaml.py get -r "$pillar_file" influxdb.buckets.so_short_term.duration 2>/dev/null) && duration=$value
+  done
+  echo "$duration"
+}
+
+post_to_4.0.0() {
+  local short_term_duration override
+  short_term_duration=$(influxdb_short_term_duration)
+
+  remove_influxdb
+  remove_influxdb_pillar
+
+  if ! /usr/sbin/so-telegraf-postgres drop_influxsize >> $SOUP_LOG 2>&1; then
+    FINAL_MESSAGE_QUEUE+=("WARNING: Unable to remove the retired influxsize tables from the so_telegraf database. Remove them manually:")
+    FINAL_MESSAGE_QUEUE+=("    - sudo so-telegraf-postgres drop_influxsize")
+  fi
+
+  FINAL_MESSAGE_QUEUE+=("NOTE: InfluxDB and its data have been removed. Grid metrics are now stored only in Postgres.")
+  FINAL_MESSAGE_QUEUE+=("    - The InfluxDB alarm checks are gone. Add the recommended alarms from the Grid page in SOC.")
+  FINAL_MESSAGE_QUEUE+=("    - The deadman, Redis memory and Logstash EPS checks have no replacement.")
+  FINAL_MESSAGE_QUEUE+=("    - Metrics retention is now set by postgres.telegraf.retention_days (30 days by default).")
+  if [[ -n "$short_term_duration" ]]; then
+    FINAL_MESSAGE_QUEUE+=("    - Your InfluxDB short term retention (influxdb.buckets.so_short_term.duration) was $short_term_duration seconds. Set postgres.telegraf.retention_days to match if needed.")
+  fi
+  for override in salt/telegraf/etc/telegraf.conf salt/nginx/etc/nginx.conf; do
+    if [[ -e "/opt/so/saltstack/local/$override" ]]; then
+      FINAL_MESSAGE_QUEUE+=("WARNING: /opt/so/saltstack/local/$override overrides the default and still references removed InfluxDB settings. Update or remove it.")
+    fi
+  done
+  while IFS= read -r override; do
+    FINAL_MESSAGE_QUEUE+=("WARNING: $override overrides the default SOC Salt files and still mentions InfluxDB. Remove the influxdb module and tool from it.")
+  done < <(grep -rli influx /opt/so/saltstack/local/salt/soc/ 2>/dev/null)
+
+  set_postversion 4.0.0
+}
+### 4.0.0 End ###
 
 
 repo_sync() {
@@ -2176,6 +2387,8 @@ main() {
   echo "Let's see if we need to update Security Onion."
   upgrade_check
 
+  check_influxdb_consent
+
   upgrade_space
 
   echo "Verifying Elasticsearch version compatibility across the grid before upgrading."
@@ -2460,7 +2673,7 @@ fi
   echo "### soup has been served at $(date) ###"
 }
 
-while getopts ":b:f:y" opt; do
+while getopts ":b:f:iy" opt; do
   case ${opt} in
     b )
       BATCHSIZE="$OPTARG"
@@ -2482,8 +2695,12 @@ while getopts ":b:f:y" opt; do
     f )
       ISOLOC="$OPTARG"
     ;;
+    i )
+      export SOUP_INFLUXDB_ACCEPTED=true
+    ;;
     \? )
-      echo "Usage: soup [-b] [-y] [-f <iso location>]"
+      echo "Usage: soup [-b] [-i] [-y] [-f <iso location>]"
+      echo "  -i  Accept removing InfluxDB and its data when upgrading to 4.0 with -y."
       exit 1
     ;;
     : )
@@ -2536,3 +2753,4 @@ if [[ $SOUP_DEBUG == 1 ]]; then
 fi
 
 main "$@" 2>&1 | tee -a $SOUP_LOG
+exit "${PIPESTATUS[0]}"

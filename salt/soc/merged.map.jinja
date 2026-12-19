@@ -7,14 +7,12 @@
 {% from 'soc/defaults.map.jinja' import SOCDEFAULTS with context %}
 {% from 'elasticsearch/config.map.jinja' import ELASTICSEARCH_NODES %}
 {% from 'manager/map.jinja' import MANAGERMERGED %}
-{% from 'telegraf/map.jinja' import TELEGRAFMERGED %}
 {% from 'elastalert/map.jinja' import ELASTALERTMERGED %}
 {%- set PG_ENTRY = salt['pillar.get']('telegraf:postgres_creds:' ~ grains.id, {}) %}
 {%- set PG_USER = PG_ENTRY.get('user', '') %}
 {%- set PG_PASS = PG_ENTRY.get('pass', '') %}
 
 {% set DOCKER_EXTRA_HOSTS = ELASTICSEARCH_NODES %}
-{% do DOCKER_EXTRA_HOSTS.append({GLOBALS.influxdb_host:pillar.node_data[GLOBALS.influxdb_host].ip}) %}
 
 {% set SOCMERGED = salt['pillar.get']('soc', SOCDEFAULTS, merge=true) %}
 
@@ -128,20 +126,11 @@
 {%   do SOCMERGED.config.server.client.detections.update({'queries': SOCMERGED.config.server.client.detections.queries | rejectattr('name', 'equalto', 'Detection Type - Sigma (Elastalert) - Correlations') | list}) %}
 {% endif %}
 
-{# Define the postgresmetrics module if telegraf is setup to only use Postgres #}
-{% if TELEGRAFMERGED.output != 'INFLUXDB' and PG_USER and PG_PASS %}
-{%   do SOCMERGED.config.server.modules.update({
-        'postgresmetrics': {
-          'database': 'so_telegraf',
-          'host': GLOBALS.manager_ip,
-          'password': PG_PASS,
-          'port': 5432,
-          'sslMode': 'require',
-          'user': PG_USER,
-        }
-      }) %}
-{%   do SOCMERGED.config.server.modules.pop('influxdb') %}
-{% endif %}
+{% do SOCMERGED.config.server.modules.postgresmetrics.update({
+      'host': GLOBALS.manager_ip,
+      'user': PG_USER,
+      'password': PG_PASS,
+    }) %}
 
 {# Define the Detections custom ruleset that should always be present #}
 {% set CUSTOM_RULESET = {

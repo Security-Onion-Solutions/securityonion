@@ -68,7 +68,6 @@ base:
     - manager
     - backup.config_backup
     - nginx
-    - influxdb
     - postgres
     - soc
     - kratos
@@ -95,7 +94,6 @@ base:
     - manager
     - backup.config_backup
     - nginx
-    - influxdb
     - postgres
     - soc
     - kratos
@@ -123,7 +121,6 @@ base:
     - salt.master
     - registry
     - nginx
-    - influxdb
     - postgres
     - strelka.manager
     - soc
@@ -149,7 +146,6 @@ base:
     - salt.master
     - registry
     - nginx
-    - influxdb
     - postgres
     - strelka.manager
     - soc
@@ -178,7 +174,6 @@ base:
     - salt.master
     - registry
     - nginx
-    - influxdb
     - postgres
     - strelka.manager
     - soc
@@ -206,7 +201,6 @@ base:
     - registry
     - manager
     - nginx
-    - influxdb
     - postgres
     - strelka.manager
     - soc

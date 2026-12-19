@@ -8,6 +8,8 @@
 {%   from 'vars/globals.map.jinja' import GLOBALS %}
 {%   from 'telegraf/map.jinja' import TELEGRAFMERGED %}
 {%   from 'logstash/map.jinja' import LOGSTASH_MERGED %}
+{%   set PG_ENTRY = salt['pillar.get']('telegraf:postgres_creds:' ~ grains.id, {}) %}
+{%   set PG_CREDS_MISSING = not (PG_ENTRY.get('user') and PG_ENTRY.get('pass')) %}
 
 # add Telegraf to monitor all the things
 tgraflogdir:
@@ -158,6 +160,13 @@ tgraf_sbin_jinja:
     - defaults:
         CONTAINER_STATS: {{ TELEGRAFMERGED.container_stats }}
 
+{% if PG_CREDS_MISSING %}
+tgrafconf_postgres_creds:
+  test.fail_without_changes:
+    - name: tgrafconf_postgres_creds
+    - comment: 'The telegraf:postgres_creds:{{ grains.id }} pillar entry is missing, so Telegraf has no output. Create it on the manager with: sudo so-telegraf-cred add {{ grains.id }}'
+{% endif %}
+
 tgrafconf:
   file.managed:
     - name: /opt/so/conf/telegraf/etc/telegraf.conf
@@ -171,9 +180,12 @@ tgrafconf:
         GLOBALS: {{ GLOBALS }}
         TELEGRAFMERGED: {{ TELEGRAFMERGED }}
         LOGSTASH_MERGED: {{ LOGSTASH_MERGED }}
+{% if PG_CREDS_MISSING %}
+    - require:
+      - test: tgrafconf_postgres_creds
+{% endif %}
 
 # this file will be read by telegraf to send node details (management interface, monitor interface, etc)
-# into influx
 node_config:
   file.managed:
     - name: /opt/so/conf/telegraf/node_config.json

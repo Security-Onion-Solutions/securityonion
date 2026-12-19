@@ -24,7 +24,7 @@
 # Exit status:
 #   0  healthy, or repair completed
 #   1  repair is needed (--check), or the repair failed after it started
-#   2  skipped: Telegraf output is not Postgres, or so-postgres, so_telegraf or pg_partman is missing
+#   2  skipped: so-postgres, so_telegraf or pg_partman is missing
 #   3  could not check, for example a connection error
 
 set -eE
@@ -151,14 +151,6 @@ lookup_job() {
       WHERE jobname = '$JOB_NAME' AND username = '$MAINT_ROLE'
       ORDER BY jobid LIMIT 1"
 }
-
-output=$(capture salt-call pillar.get telegraf:output --out=newline_values_only)
-output=$(tr -d '[:space:]' <<<"$output" | tr '[:lower:]' '[:upper:]')
-output=${output:-INFLUXDB}
-case "$output" in
-  POSTGRES|BOTH) ;;
-  *) skip "Telegraf output is $(sanitise <<<"$output"); not checking Postgres partitions." ;;
-esac
 
 containers=$(capture docker ps --format '{{.Names}}')
 grep -qx so-postgres <<<"$containers" \

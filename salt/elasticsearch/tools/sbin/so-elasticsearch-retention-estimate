@@ -5,7 +5,6 @@
 # https://securityonion.net/license; you may not use this file except in compliance with the
 # Elastic License 2.0.
 
-INFLUX_URL="https://localhost:8086/api/v2"
 JSON_OUTPUT=false
 VERBOSE=false
 TEMP_FILES=()
@@ -58,8 +57,8 @@ Usage: $(basename "$0") [OPTIONS]
 
 Estimate remaining days until Elasticsearch cluster reaches low watermark threshold.
 
-Index growth history follows telegraf.output: in POSTGRES mode it is read from Postgres, limited to
-postgres.telegraf.retention_days, and the script must run on the manager; otherwise from InfluxDB.
+Index growth history is read from Postgres, limited to postgres.telegraf.retention_days, and the
+script must run on the manager.
 
 OPTIONS:
     --json          Output results in JSON format
@@ -89,51 +88,6 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
-
-request() {
-    curl -skK /opt/so/conf/influxdb/curl.config "$INFLUX_URL/$@"
-}
-
-lookup_org_id() {
-    request "orgs?org=Security+Onion" | jq -r '.orgs[] | select(.name == "Security Onion").id'
-}
-
-run_flux_query() {
-    local query=$1
-    request "query?org=$ORG_ID" \
-        -H 'Accept:application/csv' \
-        -H 'Content-type:application/vnd.flux' \
-        -d "$query" -XPOST 2>/dev/null
-}
-
-read_csv_value() {
-    local input="$1"
-
-    printf '%s\n' "$input" | awk -F',' '
-        $0 ~ /^#/ { next }
-        NF < 1 { next }
-        {
-            gsub(/\r|\t/, "")
-            for (i = 1; i <= NF; i++) {
-                sub(/^[[:space:]]+/, "", $i)
-                sub(/[[:space:]]+$/, "", $i)
-            }
-            if (($2 == "_result" || $2 == "result") && $3 != "table" && $NF != "") {
-                print $NF
-                exit
-            }
-        }
-    '
-}
-
-normalize_number() {
-    local value="${1:-0}"
-    awk -v val="$value" 'BEGIN {
-        if (val == "" || val == "null") { printf "0"; exit }
-        if (val == val + 0) { printf "%.0f", val + 0; exit }
-        printf "0"
-    }'
-}
 
 bytes_to_gb() {
     local bytes="${1:-0}"
@@ -178,42 +132,6 @@ fetch_postgres_total_bytes() {
     echo "$total" | awk -F'|' '{ sum += $3 } END { print sum + 0 }'
 }
 
-fetch_total_bytes() {
-    local start="$1"
-    local stop="$2"
-    local pg_start="$3"
-    local pg_stop="$4"
-    local range_line
-
-    if [ "$TG_OUTPUT" = "POSTGRES" ]; then
-        fetch_postgres_total_bytes "$pg_start" "$pg_stop"
-        return
-    fi
-
-    if [ -n "$stop" ]; then
-        range_line="  |> range(start: ${start}, stop: ${stop})"
-    else
-        range_line="  |> range(start: ${start})"
-    fi
-
-    local query
-    query=$(cat <<-EOF
-from(bucket: "telegraf/so_long_term")
-${range_line}
-  |> filter(fn: (r) => r._measurement == "elasticsearch_index_size")
-  |> last()
-  |> group()
-  |> sum()
-  |> keep(columns: ["_value"])
-EOF
-    )
-
-    local result value
-    result=$(run_flux_query "$query")
-    value=$(read_csv_value "$result")
-    normalize_number "$value"
-}
-
 fail() {
     if [ "$JSON_OUTPUT" = true ]; then
         jq -n --arg error "$1" '{error: $error}'
@@ -225,13 +143,7 @@ fail() {
 
 echo -e "\nDISCLAIMER: Script output is based on current data patterns, but are approximations solely intended to assist with getting a general ILM policy configured."
 
-TG_OUTPUT=$(so_telegraf_output) || fail "Unable to read telegraf.output from pillar."
-if [ "$TG_OUTPUT" = "POSTGRES" ]; then
-    pg_check_error=$(so_telegraf_pg_check so-elasticsearch-retention-estimate 2>&1) || fail "$pg_check_error"
-else
-    ORG_ID=$(lookup_org_id)
-    [ -n "$ORG_ID" ] || fail "Unable to resolve InfluxDB org id"
-fi
+pg_check_error=$(so_telegraf_pg_check so-elasticsearch-retention-estimate 2>&1) || fail "$pg_check_error"
 
 cluster_storage_size=0
 indexed_storage_source="elasticsearch"
@@ -245,9 +157,9 @@ fi
 
 # historical index sizes for growth calculation
 query_error="Failed to query telegraf.elasticsearch_index_size in so_telegraf."
-one_day_total=$(fetch_total_bytes "-25h" "-23h" "25 hours" "23 hours") || fail "$query_error"
-seven_day_total=$(fetch_total_bytes "-7d8h" "-7d" "7 days 8 hours" "7 days") || fail "$query_error"
-thirty_day_total=$(fetch_total_bytes "-30d8h" "-30d" "30 days 8 hours" "30 days") || fail "$query_error"
+one_day_total=$(fetch_postgres_total_bytes "25 hours" "23 hours") || fail "$query_error"
+seven_day_total=$(fetch_postgres_total_bytes "7 days 8 hours" "7 days") || fail "$query_error"
+thirty_day_total=$(fetch_postgres_total_bytes "30 days 8 hours" "30 days") || fail "$query_error"
 
 # available historical windows (prefer 30d/7d when available, to avoid using recent 24h traffic spike as true daily ingest rate)
 history_days=0
@@ -267,11 +179,7 @@ elif [ "$one_day_total" -gt 0 ]; then
     historical_total=$one_day_total
 fi
 
-if [ "$TG_OUTPUT" = "POSTGRES" ]; then
-    history_unavailable="Historical Postgres data unavailable for growth calculation. Postgres keeps postgres.telegraf.retention_days days of history; if this is a newer grid try re-running this script in a few days. Otherwise review /opt/so/log/telegraf/telegraf.log for errors with collecting required ES metrics."
-else
-    history_unavailable="Historical InfluxDB data unavailable for growth calculation. If this a newer grid try re-running this script in a few days. Otherwise review /opt/so/log/telegraf/telegraf.log for errors with collecting required ES metrics."
-fi
+history_unavailable="Historical Postgres data unavailable for growth calculation. Postgres keeps postgres.telegraf.retention_days days of history; if this is a newer grid try re-running this script in a few days. Otherwise review /opt/so/log/telegraf/telegraf.log for errors with collecting required ES metrics."
 [ "$history_days" -gt 0 ] || fail "$history_unavailable"
 
 # Daily growth rate

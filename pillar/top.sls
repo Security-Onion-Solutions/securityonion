@@ -7,7 +7,6 @@ base:
     - salt.adv_salt
     - docker.soc_docker
     - docker.adv_docker
-    - influxdb.token
     - logrotate.soc_logrotate
     - logrotate.adv_logrotate
     - ntp.soc_ntp
@@ -64,8 +63,6 @@ base:
     - redis.nodes
     - redis.soc_redis
     - redis.adv_redis
-    - influxdb.soc_influxdb
-    - influxdb.adv_influxdb
     - postgres.soc_postgres
     - postgres.adv_postgres
     - elasticsearch.nodes
@@ -134,8 +131,6 @@ base:
     - hydra.adv_hydra
     - redis.soc_redis
     - redis.adv_redis
-    - influxdb.soc_influxdb
-    - influxdb.adv_influxdb
     - postgres.soc_postgres
     - postgres.adv_postgres
     - backup.soc_backup
@@ -172,8 +167,6 @@ base:
     - redis.nodes
     - redis.soc_redis
     - redis.adv_redis
-    - influxdb.soc_influxdb
-    - influxdb.adv_influxdb
     - postgres.soc_postgres
     - postgres.adv_postgres
     - elasticsearch.nodes
@@ -301,8 +294,6 @@ base:
     - hydra.adv_hydra
     - redis.soc_redis
     - redis.adv_redis
-    - influxdb.soc_influxdb
-    - influxdb.adv_influxdb
     - postgres.soc_postgres
     - postgres.adv_postgres
     - zeek.soc_zeek
