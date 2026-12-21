@@ -9,8 +9,6 @@
 
 {% from 'vars/globals.map.jinja' import GLOBALS %}
 
-TOTAL_AVAILABLE_SPACE=0
-
 # Wait for ElasticSearch to initialize
 COUNT=0
 ELASTICSEARCH_CONNECTED="no"
@@ -40,17 +38,25 @@ fi
 
 # Iterate through the output of _cat/allocation for each node in the cluster to determine the total available space
 {% if GLOBALS.role == 'so-manager' %}
-for i in $(/usr/sbin/so-elasticsearch-query _cat/allocation | grep -v "{{ GLOBALS.manager }}$" | awk '{print $8}'); do
+VALUES=$(/usr/sbin/so-elasticsearch-query _cat/allocation | grep -v "{{ GLOBALS.manager }}$" | awk '{print $8}')
 {% else %}
-for i in $(/usr/sbin/so-elasticsearch-query _cat/allocation | awk '{print $8}'); do
+VALUES=$(/usr/sbin/so-elasticsearch-query _cat/allocation | awk '{print $8}')
 {% endif %}
-  size=$(echo $i | grep -oE '[0-9].*' | awk '{print int($1+0.5)}')
-  unit=$(echo $i | grep -oE '[A-Za-z]+')
-  if [ $unit = "tb" ]; then
-    size=$(( size * 1024 ))
-  fi
-  TOTAL_AVAILABLE_SPACE=$(( TOTAL_AVAILABLE_SPACE + size ))
-done
+
+TOTAL_AVAILABLE_SPACE=$(printf '%s\n' "$VALUES" | awk '
+  {
+    if (match($1, /^[0-9]+(\.[0-9]+)?/)) {
+      val = substr($1, RSTART, RLENGTH) + 0
+      unit = tolower(substr($1, RLENGTH + 1))
+      if (unit == "tb") total += val * 1024
+      else if (unit == "gb" || unit == "") total += val
+      else if (unit == "mb") total += val / 1024
+      else if (unit == "kb") total += val / (1024 * 1024)
+      else if (unit == "b") total += val / (1024 * 1024 * 1024)
+    }
+  }
+  END { printf "%.0f\n", total + 0 }
+')
 
 # Calculate the percentage of available space based on our previously defined value
 PERCENTAGE_AVAILABLE_SPACE=$(( TOTAL_AVAILABLE_SPACE*PERCENTAGE/100 ))

@@ -8,31 +8,28 @@
 . /usr/sbin/so-common
 {% from 'vars/globals.map.jinja' import GLOBALS %}
 
-TOTAL_USED_SPACE=0
-
 # Iterate through the output of _cat/allocation for each node in the cluster to determine the total used space
 {% if GLOBALS.role == 'so-manager' %}
 # Get total disk space - disk.total
-for i in $(/usr/sbin/so-elasticsearch-query _cat/allocation | grep -v "{{ GLOBALS.manager }}$" | awk '{print $6}'); do
+VALUES=$(/usr/sbin/so-elasticsearch-query _cat/allocation | grep -v "{{ GLOBALS.manager }}$" | awk '{print $6}')
 {% else %}
 # Get disk space taken up by indices - disk.indices
-for i in $(/usr/sbin/so-elasticsearch-query _cat/allocation | awk '{print $5}'); do
+VALUES=$(/usr/sbin/so-elasticsearch-query _cat/allocation | awk '{print $5}')
 {% endif %}
-  size=$(echo $i | grep -oE '[0-9].*' | awk '{print int($1+0.5)}')
-  unit=$(echo $i | grep -oE '[A-Za-z]+')
-  if [ $unit = "tb" ]; then
-    size=$(( size * 1000 * 1000 * 1000 * 1000 ))
-  elif [ $unit = "gb" ]; then
-    size=$(( size * 1000 * 1000 * 1000 ))
-  elif [ $unit = "mb" ]; then
-    size=$(( size * 1000 * 1000 ))
-  elif [ $unit = "kb" ]; then
-    size=$(( size * 1000 ))
-  elif [ $unit = "b" ]; then
-    size=size
-  fi
-  TOTAL_USED_SPACE=$(( TOTAL_USED_SPACE + size ))
-done
 
-# Calculate the percentage of used space based on our previously defined value
+TOTAL_USED_SPACE=$(printf '%s\n' "$VALUES" | awk '
+  {
+    if (match($1, /^[0-9]+(\.[0-9]+)?/)) {
+      val = substr($1, RSTART, RLENGTH) + 0
+      unit = tolower(substr($1, RLENGTH + 1))
+      if (unit == "tb") total += val * 1000000000000
+      else if (unit == "gb") total += val * 1000000000
+      else if (unit == "mb") total += val * 1000000
+      else if (unit == "kb") total += val * 1000
+      else if (unit == "b") total += val
+    }
+  }
+  END { printf "%.0f\n", total + 0 }
+')
+
 echo "$TOTAL_USED_SPACE"
