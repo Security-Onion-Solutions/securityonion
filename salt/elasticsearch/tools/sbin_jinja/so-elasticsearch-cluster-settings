@@ -35,8 +35,10 @@ if [ "$ELASTICSEARCH_CONNECTED" == "no" ]; then
 fi
 
 {%- if GLOBALS.role in GLOBALS.manager_roles %}
+{%-   if GLOBALS.role != 'so-standalone' or node_data['heavynode'] is defined %}
   echo "Applying cross cluster search config..."
   so-elasticsearch-query _cluster/settings -d "{\"persistent\": {\"cluster\": {\"remote\": {\"{{ GLOBALS.manager }}\": {\"seeds\": [\"127.0.0.1:9300\"]}}}}}" -XPUT
+{%-   endif %}
 {%-   if node_data['heavynode'] is defined %}
 {%-     for hostname, node_details in node_data['heavynode'].items() %}
   so-elasticsearch-query _cluster/settings -d "{\"persistent\": {\"cluster\": {\"remote\": {\"{{ hostname }}\": {\"seeds\": [\"{{node_details.ip}}:9300\"]}}}}}" -XPUT
