@@ -51,7 +51,7 @@ enable_firewalld:
       - file: iptables_config
       - cmd: iptables_restore
 
-{%   if FIREWALL_MERGED.ipv6.enabled %}
+{%   if FIREWALL_MERGED.ipv6.block %}
 ip6tables_config:
   file.managed:
     - name: {{ iptmap.configfile6 }}
