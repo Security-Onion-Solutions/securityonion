@@ -506,7 +506,7 @@ masterlock() {
   echo "base:" > $TOPFILE
   echo "  $MINIONID:" >> $TOPFILE
   echo "    - ca" >> $TOPFILE
-  echo "    - elasticsearch" >> $TOPFILE
+  echo "    - elasticsearch.container" >> $TOPFILE
 }
 
 masterunlock() {
@@ -1609,9 +1609,14 @@ verify_es_version_compatibility() {
 
     # Gather Elasticsearch cluster version info and verify that each node in the cluster is running a version compatible with the target ES version.
     verify_searchnodes_es_target_compatibility() {
-        local retries=20
+        # Poll every 30s for up to 120 attempts, hard-capped at 3600s of elapsed wall time. Each attempt runs
+        # so-elasticsearch-query with up to 5 curl retries 10s apart, so failing queries would otherwise stretch
+        # the attempt budget well past an hour; the SECONDS deadline keeps the total wait at ~60m.
+        local retries=120
         local retry_count=0
-        local delay=180
+        local delay=30
+        local poll_timeout=3600
+        local poll_start poll_deadline
         local expected_es_nodes searchnode_minions attempt
         local searchnode_discovery_success=false
         SEARCHNODE_ES_VERSIONS=""
@@ -1638,8 +1643,10 @@ verify_es_version_compatibility() {
             expected_es_nodes+=$'\n'"${searchnode_minion%_searchnode}"
         done <<< "$searchnode_minions"
 
-        while [[ $retry_count -lt $retries ]]; do
-            SEARCHNODE_ES_VERSIONS=$(so-elasticsearch-query _nodes/_all/version --retry 5 --retry-delay 10 --fail 2>&1)
+        poll_start=$SECONDS
+        poll_deadline=$((poll_start + poll_timeout))
+        while [[ $retry_count -lt $retries && $SECONDS -lt $poll_deadline ]]; do
+            SEARCHNODE_ES_VERSIONS=$(so-elasticsearch-query _nodes/_all/version --connect-timeout 10 --max-time 20 --retry 5 --retry-delay 10 --fail 2>&1)
             local exit_status=$?
 
             if [[ $exit_status -ne 0 ]]; then
@@ -1676,15 +1683,21 @@ verify_es_version_compatibility() {
             sleep $delay
         done
 
+        echo "Gave up waiting for searchnode Elasticsearch versions after $retry_count attempts and $((SECONDS - poll_start)) seconds."
         return 1
     }
 
     # Gather heavynode version info and verify that each node is running a version compatible with the target ES version.
     verify_heavynodes_es_target_compatibility() {
         local heavynode_minions attempt
-        local retries=20
+        # Poll every 60s for up to 60 attempts, hard-capped at 3600s of elapsed wall time. Each attempt runs
+        # so-elasticsearch-query on every heavynode with up to 5 curl retries 10s apart, so failing queries would
+        # otherwise stretch the attempt budget well past an hour; the SECONDS deadline keeps the total wait at ~60m.
+        local retries=60
         local retry_count=0
-        local delay=180
+        local delay=60
+        local poll_timeout=3600
+        local poll_start poll_deadline
         local heavynode_discovery_success=false
         HEAVYNODE_ES_VERSIONS=""
 
@@ -1708,8 +1721,10 @@ verify_es_version_compatibility() {
             return 0
         fi
 
-        while [[ $retry_count -lt $retries ]]; do
-            HEAVYNODE_ES_VERSIONS=$(salt -C 'G@role:so-heavynode' cmd.run 'set -o pipefail; so-elasticsearch-query / --retry 5 --retry-delay 10 | jq -er ".version.number"' shell=/bin/bash --out=json 2> /dev/null)
+        poll_start=$SECONDS
+        poll_deadline=$((poll_start + poll_timeout))
+        while [[ $retry_count -lt $retries && $SECONDS -lt $poll_deadline ]]; do
+            HEAVYNODE_ES_VERSIONS=$(salt -C 'G@role:so-heavynode' cmd.run 'set -o pipefail; so-elasticsearch-query / --connect-timeout 10 --max-time 20 --retry 5 --retry-delay 10 | jq -er ".version.number"' shell=/bin/bash --out=json 2> /dev/null)
             local exit_status=$?
 
             if [[ $exit_status -ne 0 ]]; then
@@ -1746,6 +1761,7 @@ verify_es_version_compatibility() {
             sleep $delay
         done
 
+        echo "Gave up waiting for heavynode Elasticsearch versions after $retry_count attempts and $((SECONDS - poll_start)) seconds."
         return 1
     }
 
@@ -2361,7 +2377,9 @@ main() {
     [[ $is_airgap -eq 0 ]] && unmount_update
     
     if [[ "$es_version" != "$target_es_version" ]]; then
-      # Run final elasticsearch / fleet state on manager to ensure addon index templates are created/regenerated and loaded
+      # Run final elasticsearch / fleet state on manager to ensure addon index templates are created/regenerated and loaded.
+      # elasticfleet stays in this apply so so-elastic-fleet-optional-integrations-load gets a second chance once
+      # Fleet is answering on the new version (it exits 0 without retrying if Fleet is not ready yet).
       echo "Running final Elastic states at $(date +"%T.%6N"), after upgrade to $NEWVERSION"
       salt-call state.apply elasticsearch,elasticfleet queue=True
     fi
