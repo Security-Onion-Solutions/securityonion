@@ -1,0 +1,12 @@
+# Managed by Security Onion
+*filter
+:INPUT DROP [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT DROP [0:0]
+# The rejects below are delivered over loopback, so they need these rules to work
+-A INPUT -i lo -j ACCEPT
+-A OUTPUT -o lo -j ACCEPT
+# Reject instead of drop so that clients fall back to IPv4 without waiting for a timeout
+-A OUTPUT -p tcp -j REJECT --reject-with tcp-reset
+-A OUTPUT -j REJECT --reject-with icmp6-adm-prohibited
+COMMIT
