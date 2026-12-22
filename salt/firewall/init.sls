@@ -66,14 +66,16 @@ ip6tables_service:
     - enable: True
     - onlyif:
       - test -d /proc/sys/net/ipv6
+    # firewalld conflicts with this service, so starting it would stop the enable_firewalld fallback
     - require:
       - file: ip6tables_config
+      - cmd: iptables_restore
 
 ip6tables_restore:
   cmd.run:
     - name: ip6tables-restore < {{ iptmap.configfile6 }}
     - require:
-      - file: ip6tables_config
+      - service: ip6tables_service
     - onlyif:
       - test -d /proc/sys/net/ipv6
       - ip6tables-restore --test {{ iptmap.configfile6 }}
