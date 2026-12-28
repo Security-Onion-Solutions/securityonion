@@ -42,6 +42,12 @@ def so_image_tags(images) -> dict:
     return tags
 
 
+def tagged_ids(tags, keep) -> set:
+    """The IDs of the images that have one of the keep tags, each given as
+    <image>:<tag> with no registry, such as so-nginx:v1.31.10."""
+    return {image_id for image_id, names in tags.items() if any(n.split('/')[-1] in keep for n in names)}
+
+
 def prunable_tags(tags, created, in_use) -> list:
     """The tags to remove. For each image name, every image a container
     uses is kept, then the most recently built others until KEEP are kept.
@@ -63,7 +69,7 @@ def prunable_tags(tags, created, in_use) -> list:
     return sorted(prunable)
 
 
-def main(quiet):
+def main(quiet, keep):
     if not quiet:
         print('Pruning old containers')
     run_command('docker container prune -f')
@@ -80,9 +86,9 @@ def main(quiet):
         created[image_id] = built[:19]
 
     containers = run_command('docker ps -aq').split()
-    in_use = set()
+    in_use = tagged_ids(tags, keep)
     if containers:
-        in_use = set(run_command("docker inspect --format '{{.Image}}' " + ' '.join(containers)).split())
+        in_use.update(run_command("docker inspect --format '{{.Image}}' " + ' '.join(containers)).split())
 
     prunable = prunable_tags(tags, created, in_use)
     for tag in prunable:
@@ -96,6 +102,7 @@ def main(quiet):
 if __name__ == "__main__":
     main_parser = argparse.ArgumentParser(add_help=False)
     main_parser.add_argument('-q', '--quiet', action='store_const', const=True, required=False)
+    main_parser.add_argument('keep', nargs='*', help='<image>:<tag> to keep even when no container uses it')
     args = main_parser.parse_args(sys.argv[1:])
 
-    main(args.quiet)
+    main(args.quiet, set(args.keep))

@@ -18,11 +18,7 @@ IMAGE_VERSIONS_FILE="$DEFAULT_SALT_DIR/salt/image_versions.yaml"
 # stands for the Security Onion version.
 image_tag() {
   local tag
-  tag=$(sed -n "s/^$1:[[:space:]]*//p" "$IMAGE_VERSIONS_FILE" | sed -e 's/[[:space:]]*#.*$//' -e "s/[\"']//g" -e 's/[[:space:]]*$//')
-  if [ -z "$tag" ]; then
-    echo "No version for $1 in $IMAGE_VERSIONS_FILE" >&2
-    return 1
-  fi
+  tag=$(image_version "$1" "$IMAGE_VERSIONS_FILE") || return 1
   if [ "$tag" == '$VERSION' ]; then
     tag=$VERSION
   fi
@@ -30,9 +26,11 @@ image_tag() {
 }
 
 # image_exists <image>: whether the embedded registry's copy of the image,
-# at its current tag, is on this host.
+# at its current tag, is on this host. Returns 2 when the image has no tag.
 image_exists() {
-  docker images --format '{{.Repository}}:{{.Tag}}' | grep ":5000" | grep -qF "/$1:$(image_tag "$1")"
+  local tag
+  tag=$(image_tag "$1") || return 2
+  docker images --format '{{.Repository}}:{{.Tag}}' | grep ":5000" | sed 's|.*/||' | grep -qxF "$1:$tag"
 }
 
 # shellcheck disable=SC2120

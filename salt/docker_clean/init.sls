@@ -5,10 +5,12 @@
 
 {% from 'allowed_states.map.jinja' import allowed_states %}
 {% if sls in allowed_states %}
+{%   from 'vars/globals.map.jinja' import GLOBALS %}
 
+{# Each image's current tag is kept, though no container may use it. #}
 prune_images:
   cmd.run:
-    - name: so-docker-prune
+    - name: so-docker-prune{% for image, tag in GLOBALS.image_tags.items() %} {{ image }}:{{ tag }}{% endfor %}
     - onlyif: command -v /usr/sbin/so-docker-prune >/dev/null 2>&1
     - order: 9000
 

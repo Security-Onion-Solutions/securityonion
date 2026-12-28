@@ -41,6 +41,26 @@ class TestSoImageTags(unittest.TestCase):
         self.assertEqual(prune.so_image_tags(images), {})
 
 
+class TestTaggedIds(unittest.TestCase):
+    def test_images_with_a_keep_tag(self):
+        tags = {
+            'a': ['ghcr.io/r/so-pcaptools:v0.1.0', 'mgr:5000/r/so-pcaptools:v0.1.0'],
+            'b': ['mgr:5000/r/so-pcaptools:3.5.0'],
+            'c': ['mgr:5000/r/so-pcaptools:v0.1.0.1'],
+            'd': ['mgr:5000/r/so-nginx:v0.1.0'],
+        }
+        self.assertEqual(prune.tagged_ids(tags, {'so-pcaptools:v0.1.0'}), {'a'})
+
+    def test_nothing_to_keep(self):
+        self.assertEqual(prune.tagged_ids({'a': ['r/so-nginx:1']}, set()), set())
+
+    def test_current_tag_is_kept_though_oldest(self):
+        tags = {'a': ['r/so-pcaptools:v0.1.0'], 'b': ['r/so-pcaptools:3.5.0'], 'c': ['r/so-pcaptools:3.5.1']}
+        created = {'a': '2026-01', 'b': '2026-02', 'c': '2026-03'}
+        kept = prune.tagged_ids(tags, {'so-pcaptools:v0.1.0'})
+        self.assertEqual(prune.prunable_tags(tags, created, kept), ['r/so-pcaptools:3.5.0'])
+
+
 class TestPrunableTags(unittest.TestCase):
     def test_two_or_fewer_images_are_kept(self):
         tags = {'a': ['r/so-nginx:1'], 'b': ['r/so-nginx:2']}
