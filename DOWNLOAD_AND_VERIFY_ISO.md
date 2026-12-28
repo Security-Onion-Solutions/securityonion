@@ -1,17 +1,17 @@
-### 3.5.0-20261208 ISO image released on 2026/12/08
+### 3.5.0-20261222 ISO image released on 2026/12/23
 
 
 ### Download and Verify
 
-3.5.0-20261208 ISO image:  
-https://download.securityonion.net/file/securityonion/securityonion-3.5.0-20261208.iso
+3.5.0-20261222 ISO image:  
+https://download.securityonion.net/file/securityonion/securityonion-3.5.0-20261222.iso
  
-MD5: AC4D8FAA84F603C0022940AC840790DA  
-SHA1: 0A8A76AB1DB8BE9350088C6B19CEE1DF785EB644  
-SHA256: 67C892818A4E627B787DE9E8CFF80A45BE89C492EB3B2E955C463DF1565D6333  
+MD5: C7B32667E88E3F6D0E279B1EE9DF52A4  
+SHA1: D3B70059C6E258234BABB2BFCC14541AA9D5DD0A  
+SHA256: 9E6811671E4C99CC33278BAEDFBC60A39DD637369724832744A147B5355554DC  
 
 Signature for ISO image:  
-https://github.com/Security-Onion-Solutions/securityonion/raw/3/main/sigs/securityonion-3.5.0-20261208.iso.sig
+https://github.com/Security-Onion-Solutions/securityonion/raw/3/main/sigs/securityonion-3.5.0-20261222.iso.sig
 
 Signing key:  
 https://raw.githubusercontent.com/Security-Onion-Solutions/securityonion/3/main/KEYS  
@@ -25,22 +25,22 @@ wget https://raw.githubusercontent.com/Security-Onion-Solutions/securityonion/3/
 
 Download the signature file for the ISO:  
 ```
-wget https://github.com/Security-Onion-Solutions/securityonion/raw/3/main/sigs/securityonion-3.5.0-20261208.iso.sig
+wget https://github.com/Security-Onion-Solutions/securityonion/raw/3/main/sigs/securityonion-3.5.0-20261222.iso.sig
 ```
 
 Download the ISO image:  
 ```
-wget https://download.securityonion.net/file/securityonion/securityonion-3.5.0-20261208.iso
+wget https://download.securityonion.net/file/securityonion/securityonion-3.5.0-20261222.iso
 ```
 
 Verify the downloaded ISO image using the signature file:  
 ```
-gpg --verify securityonion-3.5.0-20261208.iso.sig securityonion-3.5.0-20261208.iso
+gpg --verify securityonion-3.5.0-20261222.iso.sig securityonion-3.5.0-20261222.iso
 ```
 
 The output should show "Good signature" and the Primary key fingerprint should match what's shown below:
 ```
-gpg: Signature made Tue 08 Dec 2026 08:42:04 AM EST using RSA key ID FE507013
+gpg: Signature made Tue 22 Dec 2026 02:04:00 PM EST using RSA key ID FE507013
 gpg: Good signature from "Security Onion Solutions, LLC <info@securityonionsolutions.com>"
 gpg: WARNING: This key is not certified with a trusted signature!
 gpg:          There is no indication that the signature belongs to the owner.
