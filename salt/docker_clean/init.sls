@@ -12,7 +12,7 @@ prune_images:
   cmd.run:
     - name: so-docker-prune{% for image, tag in GLOBALS.image_tags.items() %} {{ image }}:{{ tag }}{% endfor %}
     - onlyif: command -v /usr/sbin/so-docker-prune >/dev/null 2>&1
-    - order: 9000
+    - order: last
 
 {% else %}
 
