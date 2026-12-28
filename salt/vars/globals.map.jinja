@@ -2,6 +2,14 @@
 {% from 'docker/docker.map.jinja' import DOCKERMERGED %}
 {% from 'global/map.jinja' import GLOBALMERGED %}
 
+{# Each image's tag: its version after a "v", which keeps the tag apart from
+   the tags of releases before 4.0. $VERSION stands for the Security Onion version. #}
+{% import_yaml 'image_versions.yaml' as IMAGE_VERSIONS %}
+{% set IMAGE_TAGS = {} %}
+{% for image, version in IMAGE_VERSIONS.items() %}
+{%   do IMAGE_TAGS.update({image: 'v' ~ (INIT.PILLAR.global.soversion if version == '$VERSION' else version)}) %}
+{% endfor %}
+
 {% from 'vars/' ~ INIT.GRAINS.role.split('-')[1] ~ '.map.jinja' import ROLE_GLOBALS %} {# role is so-role so we have to split off the 'so' #}
 
 {%
@@ -17,6 +25,7 @@
     'airgap': INIT.PILLAR.global.airgap,
     'ids': INIT.PILLAR.global.ids,
     'image_repo': INIT.PILLAR.global.imagerepo,
+    'image_tags': IMAGE_TAGS,
     'repo_host': INIT.PILLAR.global.repo_host,
     'registry_host': INIT.PILLAR.global.registry_host,
     'influxdb_host': INIT.PILLAR.global.influxdb_host,

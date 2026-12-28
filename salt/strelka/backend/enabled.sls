@@ -16,7 +16,7 @@ include:
 
 strelka_backend:
   docker_container.running:
-    - image: {{ GLOBALS.registry_host }}:5000/{{ GLOBALS.image_repo }}/so-strelka-backend:{{ GLOBALS.so_version }}
+    - image: {{ GLOBALS.registry_host }}:5000/{{ GLOBALS.image_repo }}/so-strelka-backend:{{ GLOBALS.image_tags['so-strelka-backend'] }}
     - restart_policy: unless-stopped
     - binds:
       - {{ CATRUST.dir }}

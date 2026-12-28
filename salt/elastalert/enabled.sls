@@ -20,7 +20,7 @@ wait_for_elasticsearch:
 
 so-elastalert:
   docker_container.running:
-    - image: {{ GLOBALS.registry_host }}:5000/{{ GLOBALS.image_repo }}/so-elastalert:{{ GLOBALS.so_version }}
+    - image: {{ GLOBALS.registry_host }}:5000/{{ GLOBALS.image_repo }}/so-elastalert:{{ GLOBALS.image_tags['so-elastalert'] }}
     - restart_policy: unless-stopped
     - hostname: elastalert
     - name: so-elastalert

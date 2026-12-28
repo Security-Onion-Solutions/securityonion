@@ -6,7 +6,7 @@
 # Elastic License 2.0.
 
 {%- set MANAGER = salt['grains.get']('master') %}
-{%- set VERSION = salt['pillar.get']('global:soversion') %}
+{%- from 'vars/globals.map.jinja' import GLOBALS %}
 {%- set IMAGEREPO = salt['pillar.get']('global:imagerepo') %}
 {%- set MANAGERIP = salt['pillar.get']('global:managerip') %}
 {%- set URLBASE = salt['pillar.get']('global:url_base') %}
@@ -83,7 +83,7 @@ function evtx2es() {
     -v "/nsm/import/$HASH/evtx-end_newest:/tmp/newest" \
     -v "/nsm/import/$HASH/evtx-start_oldest:/tmp/oldest" \
     --entrypoint "/evtx_calc_timestamps.sh" \
-    {{ MANAGER }}:5000/{{ IMAGEREPO }}/so-pcaptools:{{ VERSION }} >> $LOG_FILE 2>&1
+    {{ MANAGER }}:5000/{{ IMAGEREPO }}/so-pcaptools:{{ GLOBALS.image_tags['so-pcaptools'] }} >> $LOG_FILE 2>&1
 }
 
 # if no parameters supplied, display usage

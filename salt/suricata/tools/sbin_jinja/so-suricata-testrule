@@ -7,7 +7,7 @@
 
 
 {%- set MANAGER = salt['grains.get']('master') %}
-{%- set VERSION = salt['pillar.get']('global:soversion') %}
+{%- from 'vars/globals.map.jinja' import GLOBALS %}
 {%- set IMAGEREPO = salt['pillar.get']('global:imagerepo') %}
 
 TESTRULE=$1
@@ -44,7 +44,7 @@ echo "==== Begin Suricata Output ==="
     -v "$TESTPCAP:/input.pcap:ro" \
     -v /opt/so/conf/suricata/bpf:/etc/suricata/bpf:ro \
     -v /tmp/nids-testing/output/:/nsm/:rw \
-    {{ MANAGER }}:5000/{{ IMAGEREPO }}/so-suricata:{{ VERSION }} \
+    {{ MANAGER }}:5000/{{ IMAGEREPO }}/so-suricata:{{ GLOBALS.image_tags['so-suricata'] }} \
     --runmode single -v -k none -r /input.pcap -l /tmp --init-errors-fatal
 echo "==== End Suricata Output ==="
 

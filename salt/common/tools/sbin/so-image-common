@@ -9,7 +9,29 @@
 
 # NOTE: This script depends on so-common
 IMAGEREPO=security-onion-solutions
-STATUS_CONF='/opt/so/conf/so-status/so-status.conf'
+# The file of image tags, one "<image>: <version>" line per image. soup and
+# setup point this at the release they are installing.
+IMAGE_VERSIONS_FILE="$DEFAULT_SALT_DIR/salt/image_versions.yaml"
+
+# image_tag <image>: that image's tag: its version after a "v", which keeps
+# the tag apart from the tags of releases before 4.0. A version of $VERSION
+# stands for the Security Onion version.
+image_tag() {
+  local tag
+  tag=$(image_version "$1" "$IMAGE_VERSIONS_FILE") || return 1
+  if [ "$tag" == '$VERSION' ]; then
+    tag=$VERSION
+  fi
+  echo "v$tag"
+}
+
+# image_exists <image>: whether the embedded registry's copy of the image,
+# at its current tag, is on this host. Returns 2 when the image has no tag.
+image_exists() {
+  local tag
+  tag=$(image_tag "$1") || return 2
+  docker images --format '{{.Repository}}:{{.Tag}}' | grep ":5000" | sed 's|.*/||' | grep -qxF "$1:$tag"
+}
 
 # shellcheck disable=SC2120
 container_list() {
@@ -108,10 +130,6 @@ update_docker_containers() {
     container_list
   fi
 
-  # all the images using ELASTICSEARCHDEFAULTS.elasticsearch.version
-  # does not include so-elastic-fleet since that container uses so-elastic-agent image
-  local IMAGES_USING_ES_VERSION=("so-elasticsearch")
-
   rm -rf $SIGNPATH >> "$LOG_FILE" 2>&1 
   mkdir -p $SIGNPATH >> "$LOG_FILE" 2>&1 
 
@@ -125,11 +143,6 @@ update_docker_containers() {
     cat $SIGNPATH/KEYS | gpg --import - >> "$LOG_FILE" 2>&1
   fi
 
-  # If downloading for soup, check if any optional images need to be pulled
-  if [[ $CURLTYPE == 'soup' ]]; then
-    grep -q "so-logscan" "$STATUS_CONF" && TRUSTED_CONTAINERS+=("so-logscan")
-  fi
-  
   # Download the containers from the interwebs
   for i in "${TRUSTED_CONTAINERS[@]}"
   do
@@ -139,28 +152,13 @@ update_docker_containers() {
       $PROGRESS_CALLBACK $i
     fi
 
-    if [[ " ${IMAGES_USING_ES_VERSION[*]} " =~ [[:space:]]${i}[[:space:]] ]]; then
-      # this is an es container so use version defined in elasticsearch defaults.yaml
-      local UPDATE_DIR='/tmp/sogh/securityonion'
-      if [ ! -d "$UPDATE_DIR" ]; then
-        UPDATE_DIR=/securityonion
-      fi
-      local v1=0
-      local v2=0
-      if [[ -f "$UPDATE_DIR/salt/elasticsearch/defaults.yaml" ]]; then
-        v1=$(egrep " +version: " "$UPDATE_DIR/salt/elasticsearch/defaults.yaml" | awk -F: '{print $2}' | tr -d '[:space:]')
-      fi
-      if [[ -f "$DEFAULT_SALT_DIR/salt/elasticsearch/defaults.yaml" ]]; then
-        v2=$(egrep " +version: " "$DEFAULT_SALT_DIR/salt/elasticsearch/defaults.yaml" | awk -F: '{print $2}' | tr -d '[:space:]')
-      fi
-      local highest_es_version=$(compare_es_versions "$v1" "$v2")
-      local image=$i:$highest_es_version$IMAGE_TAG_SUFFIX
-      local sig_url=https://sigs.securityonion.net/es-$highest_es_version/$image.sig
-    else
-      # this is not an es container so use the so version for the version
-      local image=$i:$VERSION$IMAGE_TAG_SUFFIX
-      local sig_url=https://sigs.securityonion.net/$VERSION/$image.sig
-    fi
+    local tag
+    tag=$(image_tag "$i") || {
+      echo "Unable to determine the version of $i" >> "$LOG_FILE" 2>&1
+      exit 1
+    }
+    local image=$i:$tag$IMAGE_TAG_SUFFIX
+    local sig_url=https://sigs.securityonion.net/$i/$image.sig
     # Pull down the trusted docker image
     run_check_net_err \
     "docker pull $CONTAINER_REGISTRY/$IMAGEREPO/$image" \

@@ -1582,7 +1582,7 @@ verify_es_version_compatibility() {
         exit 160
     fi
 
-    if ! target_es_version=$(so-yaml.py get -r $UPDATE_DIR/salt/elasticsearch/defaults.yaml elasticsearch.version); then
+    if ! target_es_version=$(image_version so-elasticsearch $UPDATE_DIR/salt/image_versions.yaml); then
         echo "Couldn't determine the target Elasticsearch version (post soup version) to ensure compatibility with current Elasticsearch version. Exiting"
 
         exit 160
@@ -2245,6 +2245,7 @@ main() {
     else
       update_registry
       set +e
+      IMAGE_VERSIONS_FILE="$UPDATE_DIR/salt/image_versions.yaml"
       update_docker_containers 'soup' '' '' '/dev/stdout' 2>&1
       set -e
     fi

@@ -18,7 +18,7 @@ include:
 
 so-telegraf:
   docker_container.running:
-    - image: {{ GLOBALS.registry_host }}:5000/{{ GLOBALS.image_repo }}/so-telegraf:{{ GLOBALS.so_version }}
+    - image: {{ GLOBALS.registry_host }}:5000/{{ GLOBALS.image_repo }}/so-telegraf:{{ GLOBALS.image_tags['so-telegraf'] }}
     - restart_policy: unless-stopped
     - user: 939:939
     - environment:

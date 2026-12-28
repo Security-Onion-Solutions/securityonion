@@ -16,7 +16,7 @@ include:
 
 so-kratos:
   docker_container.running:
-    - image: {{ GLOBALS.registry_host }}:5000/{{ GLOBALS.image_repo }}/so-kratos:{{ GLOBALS.so_version }}
+    - image: {{ GLOBALS.registry_host }}:5000/{{ GLOBALS.image_repo }}/so-kratos:{{ GLOBALS.image_tags['so-kratos'] }}
     - restart_policy: unless-stopped
     - hostname: kratos
     - name: so-kratos

@@ -18,7 +18,7 @@ include:
 
 so-suricata:
   docker_container.running:
-    - image: {{ GLOBALS.registry_host }}:5000/{{ GLOBALS.image_repo }}/so-suricata:{{ GLOBALS.so_version }}
+    - image: {{ GLOBALS.registry_host }}:5000/{{ GLOBALS.image_repo }}/so-suricata:{{ GLOBALS.image_tags['so-suricata'] }}
     - restart_policy: unless-stopped
     - privileged: True
     - environment:

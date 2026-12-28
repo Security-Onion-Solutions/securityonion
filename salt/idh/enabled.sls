@@ -16,7 +16,7 @@ include:
 
 so-idh:
   docker_container.running:
-    - image: {{ GLOBALS.registry_host }}:5000/{{ GLOBALS.image_repo }}/so-idh:{{ GLOBALS.so_version }}
+    - image: {{ GLOBALS.registry_host }}:5000/{{ GLOBALS.image_repo }}/so-idh:{{ GLOBALS.image_tags['so-idh'] }}
     - restart_policy: unless-stopped
     - name: so-idh
     - detach: True

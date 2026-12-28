@@ -17,7 +17,7 @@ include:
 
 so-zeek:
   docker_container.running:
-    - image: {{ GLOBALS.registry_host }}:5000/{{ GLOBALS.image_repo }}/so-zeek:{{ GLOBALS.so_version }}
+    - image: {{ GLOBALS.registry_host }}:5000/{{ GLOBALS.image_repo }}/so-zeek:{{ GLOBALS.image_tags['so-zeek'] }}
     - restart_policy: unless-stopped
     - start: True
     - privileged: True

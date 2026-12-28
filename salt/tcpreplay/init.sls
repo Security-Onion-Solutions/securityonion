@@ -10,7 +10,7 @@ include:
 so-tcpreplay:
   docker_container.running:
     - network_mode: "host"
-    - image: {{ GLOBALS.registry_host }}:5000/{{ GLOBALS.image_repo }}/so-tcpreplay:{{ GLOBALS.so_version }}
+    - image: {{ GLOBALS.registry_host }}:5000/{{ GLOBALS.image_repo }}/so-tcpreplay:{{ GLOBALS.image_tags['so-tcpreplay'] }}
     - restart_policy: unless-stopped
     - name: so-tcpreplay
     - user: root

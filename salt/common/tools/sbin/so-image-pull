@@ -38,13 +38,13 @@ TRUSTED_CONTAINERS=("$@")
 set_version
 
 for image in "${TRUSTED_CONTAINERS[@]}"; do
-	if ! docker images | grep "$image" | grep ":5000" | grep -q "$VERSION"; then
+	if ! image_exists "$image"; then
 		if [[ $quiet == true ]]; then
 			update_docker_containers "$image" "" "" "/dev/null"
 		else
 			update_docker_containers "$image" "" "" "" 
 		fi
 	else
-		echo "$image:$VERSION image exists."
+		echo "$image:$(image_tag "$image") image exists."
 	fi
 done
