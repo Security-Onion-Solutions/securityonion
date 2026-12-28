@@ -19,7 +19,7 @@ include:
 
 so-influxdb:
   docker_container.running:
-    - image: {{ GLOBALS.registry_host }}:5000/{{ GLOBALS.image_repo }}/so-influxdb:{{ GLOBALS.so_version }}
+    - image: {{ GLOBALS.registry_host }}:5000/{{ GLOBALS.image_repo }}/so-influxdb:{{ GLOBALS.image_tags['so-influxdb'] }}
     - restart_policy: unless-stopped
     - hostname: influxdb
     - networks:

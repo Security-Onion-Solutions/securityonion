@@ -5,29 +5,19 @@
 # https://securityonion.net/license; you may not use this file except in compliance with the
 # Elastic License 2.0.
 import sys, argparse, re, subprocess, json
-from packaging.version import Version, InvalidVersion
-from itertools import groupby, chain
+from itertools import groupby
+
+# How many images of each name to keep.
+KEEP = 2
+
 
 def get_image_name(string) -> str:
-  return ':'.join(string.split(':')[:-1])
+    return ':'.join(string.split(':')[:-1])
+
 
 def get_so_image_basename(string) -> str:
-  return get_image_name(string).split('/so-')[-1]
+    return get_image_name(string).split('/so-')[-1]
 
-def get_image_version(string) -> str:
-  ver = string.split(':')[-1]
-  if ver == 'latest':
-    # Version doesn't like "latest", so use a high semver
-    return '99999.9.9'
-  else:
-    try:
-      Version(ver)
-    except InvalidVersion:
-      # Also return a very high semver for any version 
-      # with a dash in it since it will likely be a dev version of some kind
-      if '-' in ver:
-        return '999999.9.9'
-    return ver
 
 def run_command(command):
     process = subprocess.run(command, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -37,71 +27,75 @@ def run_command(command):
         exit(1)
     return process.stdout
 
+
+def so_image_tags(images) -> dict:
+    """The tags of each Security Onion image, by image ID. A tag is a
+    Security Onion image's when its base name begins with "so-"."""
+    tags = {}
+    for img in images:
+        # Skip dangling images
+        if img.get('Repository') == "<none>" or img.get('Tag') == "<none>":
+            continue
+        tag = f"{img.get('Repository')}:{img.get('Tag')}"
+        if re.match(r'^.*\/so-[^\/]*$', get_image_name(tag)):
+            tags.setdefault(img.get('ID'), []).append(tag)
+    return tags
+
+
+def prunable_tags(tags, created, in_use) -> list:
+    """The tags to remove. For each image name, every image a container
+    uses is kept, then the most recently built others until KEEP are kept.
+    An image's tags are kept or removed together.
+
+    tags: {image ID: [tag, ...]}, created: {image ID: build time},
+    in_use: the image IDs containers use."""
+    def basename(image_id):
+        return get_so_image_basename(tags[image_id][0])
+
+    prunable = []
+    for _, group in groupby(sorted(tags, key=basename), basename):
+        # In use first, then newest first.
+        ids = sorted(group, key=lambda i: created[i], reverse=True)
+        ids.sort(key=lambda i: i not in in_use)
+        for image_id in ids[KEEP:]:
+            if image_id not in in_use:
+                prunable.extend(tags[image_id])
+    return sorted(prunable)
+
+
 def main(quiet):
-    try:
-        # Prune old/stopped containers using docker CLI
-        if not quiet: print('Pruning old containers')
-        run_command('docker container prune -f')
-        
-        # Get list of images using docker CLI
-        images_json = run_command('docker images --format "{{json .}}"')
-        
-        # Parse the JSON output
-        image_list = []
-        for line in images_json.strip().split('\n'):
-            if line:  # Skip empty lines
-                image_list.append(json.loads(line))
-        
-        # Extract tags in the format "name:version"
-        tag_list = []
-        for img in image_list:
-            # Skip dangling images
-            if img.get('Repository') != "<none>" and img.get('Tag') != "<none>":
-                tag = f"{img.get('Repository')}:{img.get('Tag')}"
-                # Filter to only SO images (base name begins with "so-")
-                if re.match(r'^.*\/so-[^\/]*$', get_image_name(tag)):
-                    tag_list.append(tag)
-        
-        # Group tags into lists by base name (sort by same projection first)
-        tag_list.sort(key=lambda x: get_so_image_basename(x))
-        grouped_tag_lists = [list(it) for k, it in groupby(tag_list, lambda x: get_so_image_basename(x))]
-        
-        no_prunable = True
-        for t_list in grouped_tag_lists:
-            try:
-                # Group tags by version, in case multiple images exist with the same version string
-                t_list.sort(key=lambda x: Version(get_image_version(x)), reverse=True)
-                grouped_t_list = [list(it) for k, it in groupby(t_list, lambda x: get_image_version(x))]
-                # Keep the 2 most current version groups
-                if len(grouped_t_list) <= 2:
-                    continue
-                else:
-                    no_prunable = False
-                    for group in grouped_t_list[2:]:
-                        for tag in group:
-                            if not quiet: print(f'Removing image {tag}')
-                            try:
-                                run_command(f'docker rmi -f {tag}')
-                            except Exception as e:
-                                print(f'Could not remove image {tag}, continuing...')
-            except (InvalidVersion) as e:
-                print(f'so-{get_so_image_basename(t_list[0])}: {e}', file=sys.stderr)
-                exit(1)
-            except Exception as e:
-                print('Unhandled exception occurred:')
-                print(f'so-{get_so_image_basename(t_list[0])}: {e}', file=sys.stderr)
-                exit(1)
-        
-        if no_prunable and not quiet:
-            print('No Security Onion images to prune')
-    
-    except Exception as e:
-        print(f"Error: {e}", file=sys.stderr)
-        exit(1)
+    if not quiet:
+        print('Pruning old containers')
+    run_command('docker container prune -f')
+
+    images = [json.loads(line) for line in run_command('docker images --no-trunc --format "{{json .}}"').splitlines() if line]
+    tags = so_image_tags(images)
+    if not tags:
+        return
+
+    # Build times as UTC, to the second, so they compare as text.
+    created = {}
+    for line in run_command("docker image inspect --format '{{.Id}} {{.Created}}' " + ' '.join(tags)).splitlines():
+        image_id, built = line.split()
+        created[image_id] = built[:19]
+
+    containers = run_command('docker ps -aq').split()
+    in_use = set()
+    if containers:
+        in_use = set(run_command("docker inspect --format '{{.Image}}' " + ' '.join(containers)).split())
+
+    prunable = prunable_tags(tags, created, in_use)
+    for tag in prunable:
+        if not quiet:
+            print(f'Removing image {tag}')
+        run_command(f'docker rmi -f {tag}')
+    if not prunable and not quiet:
+        print('No Security Onion images to prune')
+
 
 if __name__ == "__main__":
-  main_parser = argparse.ArgumentParser(add_help=False)
-  main_parser.add_argument('-q', '--quiet', action='store_const', const=True, required=False)
-  args = main_parser.parse_args(sys.argv[1:])
- 
-  main(args.quiet)
+    main_parser = argparse.ArgumentParser(add_help=False)
+    main_parser.add_argument('-q', '--quiet', action='store_const', const=True, required=False)
+    args = main_parser.parse_args(sys.argv[1:])
+
+    main(args.quiet)

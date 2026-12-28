@@ -15,7 +15,7 @@ include:
 
 so-sensoroni:
   docker_container.running:
-    - image: {{ GLOBALS.registry_host }}:5000/{{ GLOBALS.image_repo }}/so-soc:{{ GLOBALS.so_version }}
+    - image: {{ GLOBALS.registry_host }}:5000/{{ GLOBALS.image_repo }}/so-soc:{{ GLOBALS.image_tags['so-soc'] }}
     - restart_policy: unless-stopped
     - network_mode: host
     - binds:

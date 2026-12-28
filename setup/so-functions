@@ -978,6 +978,8 @@ docker_seed_update() {
 	set_progress_str "$docker_seed_update_percent" "Downloading $name"
 }
 
+# Whether the registry tar holds this release's SOC image, the one image
+# rebuilt for every release.
 registry_tar_has_soversion() {
 	local tarfile=$1
 	local version=$2
@@ -985,14 +987,14 @@ registry_tar_has_soversion() {
 	[ -n "$version" ] || return 1
 	[ -f "$tarfile" ] || return 1
 	# grep -q in a pipe SIGPIPEs tar; under pipefail a match would look like failure.
-	grep -qF "/_manifests/tags/${version}/" < <(tar -tf "$tarfile" 2>/dev/null)
+	grep -qF "/so-soc/_manifests/tags/${version}/" < <(tar -tf "$tarfile" 2>/dev/null)
 }
 
 docker_seed_registry() {
 	local VERSION="$SOVERSION"
 	local REGISTRY_TAR=/nsm/docker-registry/docker/registry.tar
 
-	if [ -f "$REGISTRY_TAR" ] && registry_tar_has_soversion "$REGISTRY_TAR" "$VERSION"; then
+	if [ -f "$REGISTRY_TAR" ] && registry_tar_has_soversion "$REGISTRY_TAR" "$(image_tag so-soc)"; then
 		info "Extracting $REGISTRY_TAR"
 		if ! tar xvf "$REGISTRY_TAR" -C /nsm/docker-registry/docker >> "$setup_log" 2>&1; then
 			error "Failed to extract $REGISTRY_TAR"
@@ -1001,7 +1003,7 @@ docker_seed_registry() {
 		logCmd "rm -f $REGISTRY_TAR"
 		return 0
 	elif [ -f "$REGISTRY_TAR" ]; then
-		info "Not using $REGISTRY_TAR; it has no images tagged '${VERSION}'"
+		info "Not using $REGISTRY_TAR; it has no so-soc image tagged '$(image_tag so-soc)'"
 		if [[ "$is_airgap" == true ]]; then
 			error "Airgap install: $REGISTRY_TAR does not match Security Onion version '${VERSION}'. Use the ISO for this version."
 			return 1

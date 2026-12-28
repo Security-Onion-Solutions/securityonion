@@ -31,7 +31,7 @@ fleet_beats_dir_nginx:
 
 so-nginx:
   docker_container.running:
-    - image: {{ GLOBALS.registry_host }}:5000/{{ GLOBALS.image_repo }}/so-nginx:{{ GLOBALS.so_version }}
+    - image: {{ GLOBALS.registry_host }}:5000/{{ GLOBALS.image_repo }}/so-nginx:{{ GLOBALS.image_tags['so-nginx'] }}
     - restart_policy: unless-stopped
     - hostname: so-nginx
     - networks:

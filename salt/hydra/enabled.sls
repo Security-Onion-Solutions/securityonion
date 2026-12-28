@@ -23,7 +23,7 @@ include:
 
 so-hydra:
   docker_container.running:
-    - image: {{ GLOBALS.registry_host }}:5000/{{ GLOBALS.image_repo }}/so-hydra:{{ GLOBALS.so_version }}
+    - image: {{ GLOBALS.registry_host }}:5000/{{ GLOBALS.image_repo }}/so-hydra:{{ GLOBALS.image_tags['so-hydra'] }}
     - restart_policy: unless-stopped
     - hostname: hydra
     - name: so-hydra

@@ -16,7 +16,7 @@ include:
 
 strelka_filestream:
   docker_container.running:
-    - image: {{ GLOBALS.registry_host }}:5000/{{ GLOBALS.image_repo }}/so-strelka-manager:{{ GLOBALS.so_version }}
+    - image: {{ GLOBALS.registry_host }}:5000/{{ GLOBALS.image_repo }}/so-strelka-manager:{{ GLOBALS.image_tags['so-strelka-manager'] }}
     - restart_policy: unless-stopped
     - binds:
       - {{ CATRUST.pem }}:/etc/ssl/certs/ca-certificates.crt:ro

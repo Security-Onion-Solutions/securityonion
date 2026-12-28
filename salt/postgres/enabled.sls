@@ -20,7 +20,7 @@ include:
 
 so-postgres:
   docker_container.running:
-    - image: {{ GLOBALS.registry_host }}:5000/{{ GLOBALS.image_repo }}/so-postgres:{{ GLOBALS.so_version }}
+    - image: {{ GLOBALS.registry_host }}:5000/{{ GLOBALS.image_repo }}/so-postgres:{{ GLOBALS.image_tags['so-postgres'] }}
     - restart_policy: unless-stopped
     - hostname: so-postgres
     - networks:
