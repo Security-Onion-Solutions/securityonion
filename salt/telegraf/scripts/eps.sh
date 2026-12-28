@@ -19,6 +19,11 @@ if [[ ! "`pidof -x $(basename $0) -o %PPID`" ]]; then
     elif echo "$STATS" | jq -e '.pipelines.receiver' > /dev/null 2>&1; then
       STAGE=receiver
       COUNT="$(echo "$STATS" | jq '.pipelines.receiver.events.in')"
+{%- if GLOBALS.role in ['so-manager', 'so-managerhype'] %}
+    elif echo "$STATS" | jq -e '.pipelines.manager' > /dev/null 2>&1; then
+      STAGE=manager
+      COUNT="$(echo "$STATS" | jq '.pipelines.manager.events.in')"
+{%- endif %}
     else
       exit 0
     fi
