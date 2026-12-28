@@ -67,6 +67,11 @@ check "nothing reads the removed elasticsearch version" "$(grep -rlI -E "elastic
 IMAGE_VERSIONS_FILE="$repo/salt/image_versions.yaml"
 # Salt reads an unquoted version such as 17.10 as the number 17.1.
 check "every version is quoted" "$(grep -vE '^(#.*)?$' "$IMAGE_VERSIONS_FILE" | grep -vE '^[a-z0-9-]+: "[^"]+"$')" ""
+# The Elastic images are released together, at one version.
+elastic="$(for image in so-elastic-agent so-elastic-fleet-package-registry so-elasticsearch so-kibana so-logstash; do
+  image_version "$image" "$IMAGE_VERSIONS_FILE"
+done | sort -u)"
+check "the Elastic images share a version" "$(wc -l <<< "$elastic")" "1"
 
 # Every image that is pulled, or used by a state or script, has a version.
 used="$({

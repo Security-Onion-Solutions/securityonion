@@ -26,5 +26,5 @@ if ! pip install flake8 pytest pytest-cov pyyaml; then
     exit 1
 fi
 
-flake8 "$TARGET_DIR" "--config=${HOME_DIR}/pytest.ini"
+flake8 "$TARGET_DIR" "--config=${HOME_DIR}/pytest.ini" || exit 1
 python3 -m pytest "--cov-config=${HOME_DIR}/pytest.ini" "--cov=$TARGET_DIR" --doctest-modules --cov-report=term --cov-fail-under=100  "$TARGET_DIR" 
